@@ -34,6 +34,7 @@ func TestOwnerCollections(t *testing.T) {
 		"schedule_events", "neptun_schedule_events", "schedule_items",
 		"transit_trackers", "course_tracker_data", "trip_plans",
 		"push_subscriptions", "passkeys", "passkey_challenges",
+		"devices", "device_pairings",
 	} {
 		require.True(t, names[want], "%s should be an owner collection", want)
 	}
