@@ -17,6 +17,9 @@ var RowQuotas = map[string]int{
 	"course_tracker_data":    500,
 	"trip_plans":             100, // web-only: remove with web/
 	"push_subscriptions":     10,  // device registrations; nothing sends to them yet
+	"devices":                20,  // the "Linked devices" list
+	// device_pairings is capped by internal/e2e instead: at most 3 unexpired
+	// records, so expired ones the cron has not deleted yet do not count.
 }
 
 // RegisterRowQuotas refuses record creation through the API once the caller

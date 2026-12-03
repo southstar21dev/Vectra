@@ -12,6 +12,7 @@ import (
 	"vectra/pb/internal/authguard"
 	"vectra/pb/internal/catalog"
 	"vectra/pb/internal/config"
+	"vectra/pb/internal/e2e"
 	"vectra/pb/internal/limits"
 	"vectra/pb/internal/passkeys"
 	"vectra/pb/internal/proxytrust"
@@ -40,6 +41,10 @@ func main() {
 	// Revoke passkeys when the password or email changes (tokenKey rotation),
 	// so a passkey enrolled before a password reset cannot log in after it.
 	passkeys.RegisterRevokeOnCredentialChange(app)
+	// End-to-end sealed links: only "e2e1:" values in the users link fields,
+	// and the device_pairings relay (expiry, cap, cleanup every minute).
+	e2e.RegisterUserLinkGuard(app)
+	e2e.RegisterPairings(app)
 	// Count wrong oldPassword guesses on PATCH users/{id} against the re-auth
 	// budget. The same guard goes to the routes, so one set of buckets covers
 	// every password check.

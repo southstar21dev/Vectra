@@ -33,6 +33,9 @@ func TestUsersCollection(t *testing.T) {
 		"preferences",
 		"created_at",
 		"updated_at",
+		"neptun_link_e2e",
+		"moodle_link_e2e",
+		"vault_key_id",
 	} {
 		require.NotNilf(t, c.Fields.GetByName(name), "missing required field %q", name)
 	}
@@ -90,10 +93,15 @@ func TestDataCollections(t *testing.T) {
 		if strings.HasPrefix(c.Name, "passkey") {
 			continue // server-managed, with their own rules
 		}
-		require.Equal(t, "user = @request.auth.id", *c.ListRule, c.Name)
+		if c.Name == "device_pairings" {
+			// Owner-only too, but expired records are hidden as well.
+			require.Equal(t, "user = @request.auth.id && expires_at > @now", *c.ListRule, c.Name)
+		} else {
+			require.Equal(t, "user = @request.auth.id", *c.ListRule, c.Name)
+		}
 		checked++
 	}
-	require.Equal(t, 7, checked, "schedule_events, neptun_schedule_events, schedule_items, transit_trackers, course_tracker_data, trip_plans, push_subscriptions")
+	require.Equal(t, 9, checked, "schedule_events, neptun_schedule_events, schedule_items, transit_trackers, course_tracker_data, trip_plans, push_subscriptions, devices, device_pairings")
 
 	tt, err := app.FindCollectionByNameOrId("transit_trackers")
 	require.NoError(t, err)
