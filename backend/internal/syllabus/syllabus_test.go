@@ -46,7 +46,7 @@ func sampleRules() Rules {
 			{Name: "Midterm", Kind: KindExam, WeightPercent: ptr(30.0), Keywords: []string{"Midterm", "zh", "midterm"}},
 			{Name: "Quizzes", Kind: KindQuiz, WeightPercent: ptr(20.0)},
 		},
-		GradingScale: []Cutoff{{Grade: 2, MinPercent: 50}, {Grade: 3, MinPercent: 63}, {Grade: 4, MinPercent: 76}, {Grade: 5, MinPercent: 88}},
+		GradingScale: percents(50, 63, 76, 88),
 		MaxAbsences:  ptr(3),
 	}
 }
@@ -184,7 +184,7 @@ func TestCleanBoundsWhatTheModelSaid(t *testing.T) {
 		Component{Name: "  ", Kind: KindExam},
 		Component{Name: "Final", Kind: "essay", WeightPercent: ptr(140.0), MinPassPercent: ptr(-5.0)},
 	)
-	in.GradingScale = []Cutoff{{Grade: 2, MinPercent: 50}, {Grade: 3, MinPercent: 40}, {Grade: 4, MinPercent: 76}, {Grade: 5, MinPercent: 88}}
+	in.GradingScale = percents(50, 40, 76, 88)
 	in.MaxAbsences = ptr(-1)
 	out := in.Clean()
 
@@ -199,8 +199,43 @@ func TestCleanBoundsWhatTheModelSaid(t *testing.T) {
 	require.Nil(t, out.MaxAbsences)
 
 	good := sampleRules().Clean()
-	require.Equal(t, []Cutoff{{5, 88}, {4, 76}, {3, 63}, {2, 50}}, good.GradingScale)
+	require.Equal(t, []Cutoff{
+		{Grade: 5, MinPercent: ptr(88.0)}, {Grade: 4, MinPercent: ptr(76.0)}, {Grade: 3, MinPercent: ptr(63.0)}, {Grade: 2, MinPercent: ptr(50.0)},
+	}, good.GradingScale)
 	require.Equal(t, 3, *good.MaxAbsences)
+}
+
+// percents is a scale for grades 2, 3, 4 and 5, in that order, in percent.
+func percents(two, three, four, five float64) []Cutoff {
+	return []Cutoff{{Grade: 2, MinPercent: &two}, {Grade: 3, MinPercent: &three}, {Grade: 4, MinPercent: &four}, {Grade: 5, MinPercent: &five}}
+}
+
+func TestAPointsCourseKeepsItsPoints(t *testing.T) {
+	in := Rules{
+		IsSyllabus: true,
+		Components: []Component{
+			{Name: "Homeworks", Kind: KindHomework, Points: ptr(10.0)},
+			{Name: "Midterm exams", Kind: KindExam, Points: ptr(90.0), MustPass: true, MinPassPercent: ptr(50.0)},
+		},
+		// Points over 100 are fine for a points course; the scale is in points, not percent.
+		GradingScale: []Cutoff{{Grade: 2, MinPoints: ptr(51.0)}, {Grade: 3, MinPoints: ptr(67.0)}, {Grade: 4, MinPoints: ptr(77.0)}, {Grade: 5, MinPoints: ptr(87.0)}},
+		TotalPoints:  ptr(100.0),
+	}
+	out := in.Clean()
+	require.Equal(t, 10.0, *out.Components[0].Points)
+	require.Nil(t, out.Components[0].WeightPercent)
+	require.Equal(t, []Cutoff{
+		{Grade: 5, MinPoints: ptr(87.0)}, {Grade: 4, MinPoints: ptr(77.0)}, {Grade: 3, MinPoints: ptr(67.0)}, {Grade: 2, MinPoints: ptr(51.0)},
+	}, out.GradingScale)
+	require.Equal(t, 100.0, *out.TotalPoints)
+
+	// Four cutoffs split between the units make no scale.
+	mixed := in
+	mixed.GradingScale = []Cutoff{{Grade: 2, MinPoints: ptr(51.0)}, {Grade: 3, MinPoints: ptr(67.0)}, {Grade: 4, MinPercent: ptr(77.0)}, {Grade: 5, MinPercent: ptr(87.0)}}
+	require.Empty(t, mixed.Clean().GradingScale)
+	// Out of reach points are dropped.
+	in.TotalPoints = ptr(-3.0)
+	require.Nil(t, in.Clean().TotalPoints)
 }
 
 func TestTheSchemaRequiresEveryField(t *testing.T) {

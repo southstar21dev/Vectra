@@ -32,8 +32,12 @@ var kinds = []string{KindExam, KindQuiz, KindHomework, KindProject, KindPresenta
 type Component struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"`
-	// WeightPercent is its share of the final grade, when the syllabus says.
+	// WeightPercent is its share of the final grade, when the syllabus gives
+	// it as a percentage or share.
 	WeightPercent *float64 `json:"weightPercent"`
+	// Points is what it is worth, when the syllabus gives points. The two are
+	// never converted into each other.
+	Points *float64 `json:"points"`
 	// MustPass: the course fails without at least MinPassPercent on it.
 	MustPass       bool     `json:"mustPass"`
 	MinPassPercent *float64 `json:"minPassPercent"`
@@ -42,22 +46,28 @@ type Component struct {
 	Keywords []string `json:"keywords"`
 }
 
-// Cutoff is the lowest percentage that earns Grade (2 to 5; 1 is a fail).
+// Cutoff is the least that earns Grade (2 to 5; 1 is a fail): a percentage
+// of the course, or a number of points, as the syllabus gives it. A cleaned
+// scale uses one of the two for all four grades.
 type Cutoff struct {
-	Grade      int     `json:"grade"`
-	MinPercent float64 `json:"minPercent"`
+	Grade      int      `json:"grade"`
+	MinPercent *float64 `json:"minPercent"`
+	MinPoints  *float64 `json:"minPoints"`
 }
 
 // Rules is what a syllabus says about grading. Fields it does not state are
 // null or empty, never guessed.
 type Rules struct {
 	// IsSyllabus is false when the document has no grading information.
-	IsSyllabus           bool        `json:"isSyllabus"`
-	CourseName           string      `json:"courseName"`
-	Components           []Component `json:"components"`
-	GradingScale         []Cutoff    `json:"gradingScale"`
-	MaxAbsences          *int        `json:"maxAbsences"`
-	MinAttendancePercent *float64    `json:"minAttendancePercent"`
+	IsSyllabus   bool        `json:"isSyllabus"`
+	CourseName   string      `json:"courseName"`
+	Components   []Component `json:"components"`
+	GradingScale []Cutoff    `json:"gradingScale"`
+	// TotalPoints is what a points-graded course is out of (bonus points not
+	// counted), when the syllabus says or its parts add up to it.
+	TotalPoints          *float64 `json:"totalPoints"`
+	MaxAbsences          *int     `json:"maxAbsences"`
+	MinAttendancePercent *float64 `json:"minAttendancePercent"`
 	// Notes are rules that do not fit the fields, in a sentence or two.
 	Notes string `json:"notes"`
 }
@@ -67,6 +77,7 @@ const (
 	maxKeywords   = 12
 	maxNameLen    = 120
 	maxNotesLen   = 600
+	maxPoints     = 10000
 )
 
 // Clean bounds what the model returned: names trimmed and capped, kinds from
@@ -89,7 +100,7 @@ func (r Rules) Clean() Rules {
 				kind = k
 			}
 		}
-		clean := Component{Name: name, Kind: kind, MustPass: c.MustPass, WeightPercent: percent(c.WeightPercent), MinPassPercent: percent(c.MinPassPercent)}
+		clean := Component{Name: name, Kind: kind, MustPass: c.MustPass, WeightPercent: percent(c.WeightPercent), Points: points(c.Points), MinPassPercent: percent(c.MinPassPercent)}
 		seen := map[string]bool{}
 		for _, k := range c.Keywords {
 			k = capLen(strings.ToLower(strings.TrimSpace(k)), 40)
@@ -106,19 +117,10 @@ func (r Rules) Clean() Rules {
 	if out.Components == nil {
 		out.Components = []Component{}
 	}
-	grades := map[int]float64{}
-	for _, c := range r.GradingScale {
-		if c.Grade >= 2 && c.Grade <= 5 && !math.IsNaN(c.MinPercent) && c.MinPercent > 0 && c.MinPercent <= 100 {
-			grades[c.Grade] = c.MinPercent
-		}
-	}
-	// A usable scale has all four passing grades, each needing more than the one below.
-	if len(grades) == 4 && grades[2] < grades[3] && grades[3] < grades[4] && grades[4] < grades[5] {
-		for g := 5; g >= 2; g-- {
-			out.GradingScale = append(out.GradingScale, Cutoff{Grade: g, MinPercent: grades[g]})
-		}
-	} else {
-		out.GradingScale = []Cutoff{}
+	out.GradingScale = cleanScale(r.GradingScale)
+	out.TotalPoints = points(r.TotalPoints)
+	if out.TotalPoints != nil && *out.TotalPoints == 0 {
+		out.TotalPoints = nil
 	}
 	if r.MaxAbsences != nil && *r.MaxAbsences >= 0 && *r.MaxAbsences <= 100 {
 		v := *r.MaxAbsences
@@ -126,6 +128,46 @@ func (r Rules) Clean() Rules {
 	}
 	out.MinAttendancePercent = percent(r.MinAttendancePercent)
 	return out
+}
+
+// cleanScale keeps a scale with all four passing grades in one unit (percent
+// or points), each needing more than the one below; anything else is empty.
+func cleanScale(in []Cutoff) []Cutoff {
+	for _, inPoints := range []bool{false, true} {
+		grades := map[int]float64{}
+		for _, c := range in {
+			v := percent(c.MinPercent)
+			if inPoints {
+				v = points(c.MinPoints)
+			}
+			if c.Grade >= 2 && c.Grade <= 5 && v != nil && *v > 0 {
+				grades[c.Grade] = *v
+			}
+		}
+		if len(grades) != 4 || grades[2] >= grades[3] || grades[3] >= grades[4] || grades[4] >= grades[5] {
+			continue
+		}
+		out := make([]Cutoff, 0, 4)
+		for g := 5; g >= 2; g-- {
+			v := grades[g]
+			c := Cutoff{Grade: g, MinPercent: &v}
+			if inPoints {
+				c = Cutoff{Grade: g, MinPoints: &v}
+			}
+			out = append(out, c)
+		}
+		return out
+	}
+	return []Cutoff{}
+}
+
+// points is a number of points within reason, rounded to hundredths.
+func points(v *float64) *float64 {
+	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0 || *v > maxPoints {
+		return nil
+	}
+	x := math.Round(*v*100) / 100
+	return &x
 }
 
 func percent(v *float64) *float64 {
@@ -152,7 +194,7 @@ func schema() map[string]any {
 	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
-		"required":             []string{"isSyllabus", "courseName", "components", "gradingScale", "maxAbsences", "minAttendancePercent", "notes"},
+		"required":             []string{"isSyllabus", "courseName", "components", "gradingScale", "totalPoints", "maxAbsences", "minAttendancePercent", "notes"},
 		"properties": map[string]any{
 			"isSyllabus": map[string]any{"type": "boolean"},
 			"courseName": map[string]any{"type": "string"},
@@ -161,11 +203,12 @@ func schema() map[string]any {
 				"items": map[string]any{
 					"type":                 "object",
 					"additionalProperties": false,
-					"required":             []string{"name", "kind", "weightPercent", "mustPass", "minPassPercent", "keywords"},
+					"required":             []string{"name", "kind", "weightPercent", "points", "mustPass", "minPassPercent", "keywords"},
 					"properties": map[string]any{
 						"name":           map[string]any{"type": "string"},
 						"kind":           map[string]any{"type": "string", "enum": kinds},
 						"weightPercent":  nullable("number"),
+						"points":         nullable("number"),
 						"mustPass":       map[string]any{"type": "boolean"},
 						"minPassPercent": nullable("number"),
 						"keywords":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
@@ -177,13 +220,15 @@ func schema() map[string]any {
 				"items": map[string]any{
 					"type":                 "object",
 					"additionalProperties": false,
-					"required":             []string{"grade", "minPercent"},
+					"required":             []string{"grade", "minPercent", "minPoints"},
 					"properties": map[string]any{
 						"grade":      map[string]any{"type": "integer"},
-						"minPercent": map[string]any{"type": "number"},
+						"minPercent": nullable("number"),
+						"minPoints":  nullable("number"),
 					},
 				},
 			},
+			"totalPoints":          nullable("number"),
 			"maxAbsences":          nullable("integer"),
 			"minAttendancePercent": nullable("number"),
 			"notes":                map[string]any{"type": "string"},

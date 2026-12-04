@@ -78,7 +78,7 @@ files from the student's Moodle (the lecture's and the seminar's, PDF or Word) a
 `POST /api/vectra/syllabus` as `{"documents": [{"name", "pdf" | "docx": "<base64>" | "text"}],
 "course": "<name>"}` (a single `{"pdf": ...}` or `{"text": ...}` still works). Word files are turned
 into text here (`docx.go`); up to four files are read together in one model call. The server asks Claude for the graded parts and their shares, the
-grade cutoffs and the absence limit (structured output, `syllabus.Rules`), cleans the answer and
+grade cutoffs and the absence limit (structured output, `syllabus.Rules`; numbers as the syllabus gives them, points as points and percentages as percentages, never converted), cleans the answer and
 returns `{"rules", "cached"}`. The student checks and corrects the rules in the app before they are
 saved; nothing is applied from the server's answer alone.
 
