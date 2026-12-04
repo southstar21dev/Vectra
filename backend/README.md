@@ -35,9 +35,59 @@ needs it answers 500 and `/api/health` stays green.
 | `WEBAUTHN_RP_DISPLAY_NAME` | yes | passkeys | the app name shown in the passkey prompt | `Vectra Dev` |
 | `CATALOG_BUILD` | no | the transit catalog builder | unset (builds daily); `0` turns the builder off | unset |
 | `TRUSTED_PROXY` | no | client IP for rate limits | `cloudflare` | `cloudflare` |
+| `VECTRA_APNS_KEY` | no | new-sign-in pushes to iOS and Mac | the `.p8` APNs key, its PEM contents or a file path; APNs is off without it | the same key (one key serves both APNs hosts) |
+| `VECTRA_APNS_KEY_ID` | no | APNs | the key's id from App Store Connect | same |
+| `VECTRA_APNS_TEAM_ID` | no | APNs | unset (default `3HNYQ2F575`) | unset |
+| `VECTRA_APNS_TOPICS` | no | `/api/vectra/devices/{id}/push` | unset (default `dev.southstar21.vectra*`: comma-separated bundle ids, a `*` suffix matches a prefix) | unset |
+| `VECTRA_FCM_SERVICE_ACCOUNT` | no | new-sign-in pushes to Android | the Firebase service account JSON, its contents or a file path; FCM is off without it | same project's account |
+| `VECTRA_ANTHROPIC_API_KEY` | no | `/api/vectra/syllabus` | a Claude API key from the Anthropic Console, made for Vectra, with a monthly spend limit on it; syllabus reading answers 503 without it | a separate key |
+| `VECTRA_SYLLABUS_MODEL` | no | `/api/vectra/syllabus` | unset (default `claude-haiku-5-5`) | unset |
 | `VECTRA_STRICT_CONFIG` | no | boot check above | `1` once the list is verified | unset |
 
-`docker-compose.yml` sets every variable to a dev placeholder for a local instance.
+`docker-compose.yml` sets every variable to a dev placeholder for a local instance; the push
+variables stay unset there, so push is off.
+
+## New sign-in pushes (`internal/push`)
+
+When a user signs in on a new phone, the app creates its `devices` row with `needs_link` set (or
+turns it on later); the user's other devices get "New sign-in on your account" so one of them can
+hand the end-to-end sealed links over by QR. Migration 1700000018 adds the fields.
+
+- **Trigger:** a `devices` create with `needs_link=true`, or an update that turns it from false to
+  true. Every other row of the same user with a push token gets the push, never the new row itself
+  and never another user's rows. At most one push per new row per 10 minutes
+  (`limits.NewDevicePush`, in-process). Sends run in the background after the save.
+- **Payload:** title, body and the data keys `type=new_device`, `device_id`, `url=/link-device?d=<id>`.
+  APNs gets an alert with category `NEW_DEVICE`, thread `new-device`, default sound and the data keys
+  at the top level. FCM gets a data-only message (title and body included) with high priority; the
+  Android app builds the notification itself.
+- **Storing the token:** `push_token`, `push_kind` (`fcm`, `apns`, `apns_sandbox`) and `push_topic`
+  are Hidden, so the records API never returns them and drops them from app requests. The app
+  calls `POST /api/vectra/devices/{id}/push` with `{"token", "kind", "topic"}` for its own row
+  (`topic` is the bundle id, required for APNs and checked against `VECTRA_APNS_TOPICS`); an empty
+  token clears push. A token held by any other row is cleared there first. Answers 204.
+- **Dead tokens:** APNs 410, `BadDeviceToken` or `Unregistered`, and FCM `UNREGISTERED`,
+  `SENDER_ID_MISMATCH` or an `INVALID_ARGUMENT` about the token clear that row's token. Other failures
+  are only logged (never with the token).
+- **Startup:** the log says `push: APNs on|off, FCM on|off`, with the reason a transport is off.
+
+## Syllabus reading (`internal/syllabus`)
+
+The Course Hub can fill a course's grading rules from its syllabus: the app downloads the PDF from
+the student's Moodle and sends it to `POST /api/vectra/syllabus` (`{"pdf": "<base64>", "course":
+"<name>"}` or `{"text": ...}`). The server asks Claude for the graded parts and their shares, the
+grade cutoffs and the absence limit (structured output, `syllabus.Rules`), cleans the answer and
+returns `{"rules", "cached"}`. The student checks and corrects the rules in the app before they are
+saved; nothing is applied from the server's answer alone.
+
+- **Cache:** answers are kept in `syllabus_rules` (migration 1700000019, superuser-only, no user
+  field) under the SHA-256 of the prompt version, model, course name and document, so a course's
+  syllabus is read once for all its students. The document itself is not stored.
+- **Limits:** `SyllabusPerUser` (15 a day per user) and `SyllabusUpstream` (400 a day overall) count
+  model calls only; cache hits are free. Two requests for the same document share one call.
+- **Answers:** 503 without `VECTRA_ANTHROPIC_API_KEY`, 400 for a bad body (PDF over 8 MiB, not a
+  PDF, text over 200 000 characters), 429 over the limits, 422 when the model could not read it,
+  502 when the API could not be reached.
 
 ## Transit catalog (`/catalog/*.json`)
 
@@ -150,6 +200,7 @@ parameter, so tests build their own). State is in memory, so it resets on every 
 | `NeptunReplace` | `/neptun/replace` | user |
 | `PasskeyLoginStart` | public passkey login start | IP |
 | `FutarPerIP` / `FutarUpstream` | Futár proxy per IP / calls to the Futár API overall | IP, process |
+| `SyllabusPerUser` / `SyllabusUpstream` | syllabi read by Claude per user / overall per day (cache hits are free) | user, process |
 
 **PocketBase's own limiter** (dashboard, Settings > Application > Rate limiting). Migrations 9 and 12
 seed it once and never overwrite an operator's edit, so the dashboard is the source of truth. Expected

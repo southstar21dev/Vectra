@@ -516,3 +516,70 @@ func TestAppConfigCollection(t *testing.T) {
 	require.Empty(t, rows[0].GetString("minAndroid"))
 	require.False(t, rows[0].GetBool("blockLegacy"))
 }
+
+// TestDevicePushMigration: 1700000018 adds needs_link and the Hidden push
+// fields with the partial unique token index, and its down step removes them
+// again (and up re-applies cleanly).
+func TestDevicePushMigration(t *testing.T) {
+	app, err := tests.NewTestApp()
+	require.NoError(t, err)
+	defer app.Cleanup()
+
+	pushFields := []string{"push_token", "push_kind", "push_topic"}
+	check := func() {
+		t.Helper()
+		col, err := app.FindCollectionByNameOrId("devices")
+		require.NoError(t, err)
+		needsLink, ok := col.Fields.GetByName("needs_link").(*core.BoolField)
+		require.True(t, ok, "needs_link must be a bool field")
+		require.False(t, needsLink.Hidden, "the app reads and writes needs_link")
+		for _, name := range pushFields {
+			f := col.Fields.GetByName(name)
+			require.NotNil(t, f, name)
+			require.True(t, f.GetHidden(), "%s must be Hidden", name)
+		}
+		kind, ok := col.Fields.GetByName("push_kind").(*core.SelectField)
+		require.True(t, ok)
+		require.Equal(t, []string{"fcm", "apns", "apns_sandbox"}, kind.Values)
+		require.Equal(t, 4096, col.Fields.GetByName("push_token").(*core.TextField).Max)
+		require.Equal(t, 200, col.Fields.GetByName("push_topic").(*core.TextField).Max)
+		require.Equal(t, "CREATE UNIQUE INDEX `idx_devices_push_token` ON `devices` (push_token) WHERE push_token != ''",
+			col.GetIndex("idx_devices_push_token"))
+		require.Equal(t, "user = @request.auth.id", *col.ListRule, "OwnerRules stay")
+	}
+	check()
+
+	mig := findMigration(t, "1700000018_device_push.go")
+	require.NoError(t, mig.Down(app))
+	col, err := app.FindCollectionByNameOrId("devices")
+	require.NoError(t, err)
+	for _, name := range append([]string{"needs_link"}, pushFields...) {
+		require.Nil(t, col.Fields.GetByName(name), "down must remove %s", name)
+	}
+	require.Empty(t, col.GetIndex("idx_devices_push_token"))
+
+	require.NoError(t, mig.Up(app))
+	check()
+}
+
+// TestSyllabusRules: the cache of read syllabi is server-only (no API rules)
+// with one row per key, and the down migration removes it.
+func TestSyllabusRules(t *testing.T) {
+	app, err := tests.NewTestApp()
+	require.NoError(t, err)
+	defer app.Cleanup()
+
+	col, err := app.FindCollectionByNameOrId("syllabus_rules")
+	require.NoError(t, err)
+	for _, rule := range []*string{col.ListRule, col.ViewRule, col.CreateRule, col.UpdateRule, col.DeleteRule} {
+		require.Nil(t, rule, "only the server reads and writes syllabus_rules")
+	}
+	require.Nil(t, col.Fields.GetByName("user"), "no personal data in the cache")
+	require.Contains(t, col.GetIndex("idx_syllabus_rules_key"), "UNIQUE")
+
+	mig := findMigration(t, "1700000019_syllabus_rules.go")
+	require.NoError(t, mig.Down(app))
+	_, err = app.FindCollectionByNameOrId("syllabus_rules")
+	require.Error(t, err)
+	require.NoError(t, mig.Up(app))
+}

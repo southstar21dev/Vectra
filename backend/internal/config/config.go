@@ -31,11 +31,18 @@ var Vars = []Var{
 	{"WEBAUTHN_RP_DISPLAY_NAME", true, "passkeys"},
 	{"CATALOG_BUILD", false, "/catalog/*.json builder (0 turns the daily build off; needs FUTAR_API_KEY otherwise)"},
 	{"TRUSTED_PROXY", false, "client IP for rate limits (cloudflare, 1, or unset)"},
+	{"VECTRA_APNS_KEY", false, "new-sign-in pushes to iOS and Mac (the .p8 key, contents or file path; APNs is off without it)"},
+	{"VECTRA_APNS_KEY_ID", false, "new-sign-in pushes to iOS and Mac (the .p8 key's id)"},
+	{"VECTRA_APNS_TEAM_ID", false, "new-sign-in pushes to iOS and Mac (default 3HNYQ2F575)"},
+	{"VECTRA_APNS_TOPICS", false, "bundle ids a device may register for APNs (comma-separated, * suffix for a prefix; default dev.southstar21.vectra*)"},
+	{"VECTRA_ANTHROPIC_API_KEY", false, "/syllabus (reading grading rules from a syllabus with Claude; off without it)"},
+	{"VECTRA_SYLLABUS_MODEL", false, "/syllabus (the Claude model, default claude-haiku-5-5)"},
+	{"VECTRA_FCM_SERVICE_ACCOUNT", false, "new-sign-in pushes to Android (service account JSON, contents or file path; FCM is off without it)"},
 }
 
 // watchedPrefixes are the prefixes of our own variables; a variable with one of
 // them that is not in Vars is almost certainly a typo.
-var watchedPrefixes = []string{"NEPTUN_", "FUTAR_", "WEBAUTHN_", "TRUSTED_PROXY", "CATALOG_"}
+var watchedPrefixes = []string{"NEPTUN_", "FUTAR_", "WEBAUTHN_", "TRUSTED_PROXY", "CATALOG_", "VECTRA_APNS_", "VECTRA_FCM_", "VECTRA_ANTHROPIC_", "VECTRA_SYLLABUS_"}
 
 // Problem is one finding of Check.
 type Problem struct {

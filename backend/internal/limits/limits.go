@@ -53,9 +53,21 @@ var (
 	// PasskeyLoginStart caps public login ceremonies begun per client IP.
 	PasskeyLoginStart = Limit{Max: 30, Window: time.Minute}
 
+	// NewDevicePush allows one "New sign-in on your account" push per new
+	// device row, so toggling needs_link cannot spam the other devices.
+	// Key: the new device's record id.
+	NewDevicePush = Limit{Max: 1, Window: 10 * time.Minute}
+
 	// FutarPerIP caps Futár proxy calls per client IP; FutarUpstream is the
 	// process-wide ceiling on calls to the Futár API, whoever asks
 	// (600 a minute; FUTAR_UPSTREAM_PER_MINUTE overrides it).
 	FutarPerIP    = Limit{Max: 300, Window: time.Minute}
 	FutarUpstream = Limit{Max: 600, Window: time.Minute}
+
+	// SyllabusPerUser caps syllabi a user has read by the model per day;
+	// SyllabusUpstream is the process-wide ceiling on model calls, whoever
+	// asks. Answers from the cache count against neither.
+	// Keys: user id, "all".
+	SyllabusPerUser  = Limit{Max: 15, Window: 24 * time.Hour}
+	SyllabusUpstream = Limit{Max: 400, Window: 24 * time.Hour}
 )
