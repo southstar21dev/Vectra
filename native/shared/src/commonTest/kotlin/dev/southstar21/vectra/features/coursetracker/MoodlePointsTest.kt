@@ -39,6 +39,18 @@ class MoodlePointsTest {
         assertEquals(listOf("moodle-1"), points(d).assessments.map { it.id })
     }
 
+    @Test fun anImportNeverMakesATrackerNewerThanAStudentsEdit() {
+        val base = empty().let { d -> d.copy(trackers = d.trackers.mapValues { it.value.copy(updatedAt = "2026-09-01T00:00:00Z") }) }
+        // This device imports a Moodle grade; another one logged a result by hand before it synced.
+        val imported = applyMoodleGrades(base, mapOf(key to listOf(quiz)))
+        assertEquals(base.trackers.getValue(key).updatedAt, imported.trackers.getValue(key).updatedAt)
+        val own = AssessmentItem("mine", "Quiz 4", 8.0, 10.0, isCompleted = true)
+        val logged = applyAddAssessment(base, identity, own, "2026-10-02T10:00:00Z")
+        // Either way round, the hand-logged result survives the merge; the import comes back with the next sync.
+        assertEquals(listOf("mine"), points(mergeTrackerData(imported, logged)).assessments.map { it.id })
+        assertEquals(listOf("mine"), points(mergeTrackerData(logged, imported)).assessments.map { it.id })
+    }
+
     @Test fun aDeletedMoodleItemStaysDeletedUntilUndone() {
         var d = applyMoodleGrades(empty(), mapOf(key to listOf(quiz, midterm)))
         val removed = points(d).assessments.first { it.id == "moodle-1" }

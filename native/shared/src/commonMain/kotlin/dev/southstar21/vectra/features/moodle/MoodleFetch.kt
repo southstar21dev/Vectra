@@ -19,8 +19,9 @@ internal class MoodleFetcher(private val api: MoodleApi, private val clockMs: ()
         val offered = info.arr("functions").mapNotNull { it.str("name") }.toSet()
         val features = MoodleFeature.entries.filter { offered.isEmpty() || it.function in offered }.toSet()
         val courses = courses(site, token, userId)
+        val same = prev?.takeIf { it.siteUrl == site }
         val deadlines = async { if (MoodleFeature.Deadlines in features) runSuspendCatching { fetchDeadlines(site, token) }.getOrNull() else emptyList() }
-        val grades = async { if (MoodleFeature.Grades in features) runSuspendCatching { fetchGrades(site, token, userId, courses) }.getOrNull() else emptyList() }
+        val grades = async { if (MoodleFeature.Grades in features) runSuspendCatching { fetchGrades(site, token, userId, courses, same?.grades.orEmpty()) }.getOrNull() else emptyList() }
         val news = async {
             if (MoodleFeature.Announcements in features) runSuspendCatching { fetchAnnouncements(site, token, courses) }.getOrNull() else emptyList()
         }
@@ -32,10 +33,10 @@ internal class MoodleFetcher(private val api: MoodleApi, private val clockMs: ()
             deadlines = deadlines.await() ?: prev?.deadlines.orEmpty(),
             grades = grades.await() ?: prev?.grades.orEmpty(),
             announcements = news.await() ?: prev?.announcements.orEmpty(),
-            materials = prev?.takeIf { it.siteUrl == site }?.materials.orEmpty().filterKeys { id -> courses.any { it.id == id } },
+            materials = same?.materials.orEmpty().filterKeys { id -> courses.any { it.id == id } },
             features = features,
-            overrides = prev?.takeIf { it.siteUrl == site }?.overrides.orEmpty(),
-            seenAnnouncements = prev?.takeIf { it.siteUrl == site }?.seenAnnouncements.orEmpty(),
+            overrides = same?.overrides.orEmpty(),
+            seenAnnouncements = same?.seenAnnouncements.orEmpty(),
             notify = prev?.notify ?: true,
             fetchedAtMs = clockMs(),
         )
@@ -88,7 +89,18 @@ internal class MoodleFetcher(private val api: MoodleApi, private val clockMs: ()
             .sortedBy { it.dueAt }
     }
 
-    private suspend fun fetchGrades(site: String, token: String, userId: Long, courses: List<MoodleCourse>): List<MoodleGrade> = coroutineScope {
+    /**
+     * Each course's grades. A course whose grades fail to load keeps the ones [prev] had: an empty list
+     * would read as Moodle no longer listing them, so the tracker would drop them and the next good
+     * fetch would bring them back as new grades.
+     */
+    private suspend fun fetchGrades(
+        site: String,
+        token: String,
+        userId: Long,
+        courses: List<MoodleCourse>,
+        prev: List<MoodleGrade>,
+    ): List<MoodleGrade> = coroutineScope {
         courses.map { course ->
             async {
                 runSuspendCatching {
@@ -113,7 +125,7 @@ internal class MoodleFetcher(private val api: MoodleApi, private val clockMs: ()
                             feedback = g.str("feedback")?.let(::stripTags).orEmpty().take(1000),
                         )
                     }
-                }.getOrDefault(emptyList())
+                }.getOrElse { prev.filter { it.courseId == course.id } }
             }
         }.awaitAll().flatten()
     }
