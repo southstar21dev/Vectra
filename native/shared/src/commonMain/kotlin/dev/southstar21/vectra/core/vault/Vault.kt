@@ -132,12 +132,12 @@ internal class Vault(
 
     /**
      * Starts over with a new key when no linked device is left. Links sealed with the old key can
-     * no longer be opened, so they are cleared and must be linked again from their source.
+     * no longer be opened, so they are cleared and must be linked again from their source. The
+     * account takes the new key first: when that fails (offline), this device keeps the key it had.
      */
     suspend fun reset() = lock.withLock {
         val uid = uid()
         val key = VaultCrypto.newKey()
-        storeKey(uid, key)
         auth.updateProfile(
             mapOf(
                 "vault_key_id" to JsonPrimitive(VaultCrypto.keyId(key)),
@@ -145,6 +145,7 @@ internal class Vault(
                 "moodle_link_e2e" to JsonPrimitive(""),
             ),
         )
+        storeKey(uid, key)
     }
 
     /** Seals [plain] for [field] of the signed-in account. */

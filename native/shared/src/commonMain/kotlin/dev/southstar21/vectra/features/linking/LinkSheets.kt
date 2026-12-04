@@ -412,6 +412,8 @@ private fun LinkDeviceSheet(graph: AppGraph, navigator: AppNavigator, target: Li
                 dismissNewDevice(graph, target.deviceId)
                 runSuspendCatching { graph.linkedDevices.refresh() }
                 when {
+                    // A stale or crafted link about this very device: nothing to link or sign out here.
+                    target.deviceId == graph.linkedDevices.thisDeviceId() -> finish()
                     target.scan -> scan(direct = true)
                     else -> {
                         state = Handover.Ask(target.deviceId)

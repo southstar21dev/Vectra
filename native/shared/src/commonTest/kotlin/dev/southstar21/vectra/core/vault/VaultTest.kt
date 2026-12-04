@@ -36,6 +36,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
@@ -53,6 +54,9 @@ private class FakeServer {
 
     /** A server from before the new fields: PocketBase drops fields it does not know, without an error. */
     var oldSchema = false
+
+    /** The users row refuses every change (the device is offline, or the server is down). */
+    var refuseUpdates = false
     private val newFields = setOf("neptun_link_e2e", "moodle_link_e2e", "vault_key_id")
     private val lock = Mutex()
 
@@ -69,6 +73,7 @@ private class FakeServer {
                     json(JsonObject(mapOf("values" to JsonArray(values.map { JsonPrimitive(it.removePrefix("vc3:")) }))).toString())
                 }
                 path == "/api/collections/users/records/$Owner" && req.method == HttpMethod.Patch -> {
+                    check(!refuseUpdates) { "offline" }
                     user += body(req).filterKeys { !oldSchema || it !in newFields }
                     json(JsonObject(user).toString())
                 }
@@ -298,5 +303,16 @@ class VaultTest {
         until { tablet.vault.state.value is VaultState.Ready }
         tablet.links.setNeptunUrl(NeptunFeed)
         assertEquals(NeptunFeed, tablet.links.neptunUrl())
+    }
+
+    @Test fun startingOverThatTheServerRefusesKeepsTheKeyThisDeviceHad() = scenario {
+        val phone = device()
+        phone.links.setNeptunUrl(NeptunFeed)
+        val oldId = server.field("vault_key_id")
+        server.refuseUpdates = true
+        assertFails { phone.vault.reset() }
+        assertEquals(oldId, server.field("vault_key_id"))
+        assertEquals(VaultState.Ready(oldId!!), phone.vault.state.value)
+        assertEquals(NeptunFeed, phone.links.neptunUrl())
     }
 }

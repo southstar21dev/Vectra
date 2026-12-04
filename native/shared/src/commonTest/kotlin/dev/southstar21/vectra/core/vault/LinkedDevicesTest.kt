@@ -26,6 +26,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
@@ -108,6 +110,20 @@ private fun withDevices(push: PushRegistrar, test: suspend (DevicesServer, Linke
 }
 
 class LinkedDevicesTest {
+    @Test fun checkInsStartedTogetherAddThisDeviceOnce() = withDevices(FakePush(null)) { server, devices ->
+        coroutineScope { repeat(3) { launch { devices.checkIn() } } }
+        assertEquals(1, server.rows.size)
+        assertEquals(server.rows.keys.single(), devices.thisDeviceId())
+    }
+
+    @Test fun aDeviceRemovedElsewhereSignsOutOnItsNextCheckIn() = withDevices(FakePush(null)) { server, devices ->
+        assertTrue(devices.checkIn())
+        // Checked in a moment ago, so last seen is not stamped again, but the row is still looked up.
+        assertTrue(devices.checkIn())
+        server.rows.clear()
+        assertFalse(devices.checkIn())
+    }
+
     @Test fun needsLinkIsWrittenOnceAndReadBack() = withDevices(FakePush(null)) { server, devices ->
         devices.checkIn()
         val id = devices.thisDeviceId()!!

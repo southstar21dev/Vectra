@@ -16,6 +16,8 @@ import dev.southstar21.vectra.core.util.runSuspendCatching
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -52,11 +54,15 @@ internal class LinkedDevices(
     private val _devices = MutableStateFlow<List<LinkedDevice>?>(null)
     val devices: StateFlow<List<LinkedDevice>?> = _devices.asStateFlow()
 
+    /** Keeps check-ins one at a time: two at once on sign-in would each add a row for this device. */
+    private val checkInLock = Mutex()
+
     /**
      * Run when the app comes to the foreground while signed in and online. Signs out (and returns
-     * false) when this device was removed from another one.
+     * false) when this device was removed from another one. The row is looked up on every run, so
+     * a removed device notices on its next open; last seen is only stamped every [CheckMs].
      */
-    suspend fun checkIn(): Boolean {
+    suspend fun checkIn(): Boolean = checkInLock.withLock {
         val uid = auth.currentProfile()?.id?.ifEmpty { null } ?: return true
         val stored = kv.get(key(uid))?.let { parseStored(it) }
         if (stored == null) {
@@ -65,17 +71,20 @@ internal class LinkedDevices(
             if (_devices.value != null) runSuspendCatching { refresh() }
             return true
         }
-        if (nowMs() - stored.second < CheckMs) return true
         try {
-            records.update(stored.first, JsonObject(mapOf("last_seen" to JsonPrimitive(Instant.fromEpochMilliseconds(nowMs()).toString()))))
-            kv.set(key(uid), "${stored.first}|${nowMs()}")
+            if (nowMs() - stored.second < CheckMs) {
+                records.getOne(stored.first)
+            } else {
+                records.update(stored.first, JsonObject(mapOf("last_seen" to JsonPrimitive(Instant.fromEpochMilliseconds(nowMs()).toString()))))
+                kv.set(key(uid), "${stored.first}|${nowMs()}")
+            }
         } catch (e: PocketBaseException) {
             if (e.status != 404) return true
             // Removed on another device: this one keeps nothing of the account.
             auth.signOut()
             return false
         }
-        return true
+        true
     }
 
     private suspend fun register(uid: String) {
@@ -155,7 +164,7 @@ internal class LinkedDevices(
         return kv.get(key(uid))?.let { parseStored(it) }?.first
     }
 
-    /** Removes another device: it signs out the next time it opens. */
+    /** Removes another device: it signs out the next time it opens or comes back to the foreground. */
     suspend fun remove(id: String) {
         records.delete(id)
         _devices.value = _devices.value?.filterNot { it.id == id }
@@ -173,7 +182,7 @@ internal class LinkedDevices(
     }
 
     private companion object {
-        /** How often a device confirms it is still linked (and stamps last seen). */
+        /** How often a device stamps last seen on its row. */
         const val CheckMs = 60L * 60 * 1000
     }
 }
