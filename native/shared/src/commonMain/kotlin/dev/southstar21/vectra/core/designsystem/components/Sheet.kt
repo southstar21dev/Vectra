@@ -243,6 +243,7 @@ internal fun VSheet(
     /**
      * Floats at its half-height rest: inset from the window's sides and bottom with every corner
      * rounded, settling onto the edges as it is pulled fully open (iOS 26 sheets). Glass surface.
+     * A [SheetSize.Fit] sheet has no taller rest, so it stays floating while open.
      */
     floating: Boolean = false,
     /** [SheetSize.Expandable]: the share of the window the sheet covers at its half-height rest. */
@@ -365,7 +366,7 @@ internal fun VSheet(
                         transformOrigin = TransformOrigin(0.5f, 1f)
                     }
                     .then(
-                        if (floating) Modifier.floatingSheetSurface(state, c.glassBgElevated, c.glassBorder, c.glassBorderSpecular)
+                        if (floating) Modifier.floatingSheetSurface(state, c.glassBgElevated, c.glassBorder, c.glassBorderSpecular, alwaysInset = size == SheetSize.Fit)
                         else Modifier.boxShadow(shape, cardDepthShadows(c.isDark)).background(c.surfaceSecondary, shape),
                     )
                     .consumeTouches()
@@ -413,8 +414,13 @@ internal fun SheetGrabber(modifier: Modifier = Modifier) {
 }
 
 /** How far a floating sheet sits in from the window's sides and bottom at its half-height rest. */
-private val FloatingInset = 8.dp
-private val FloatingCorner = 32.dp
+/** How far a floating sheet sits in from the window's edges. */
+internal val FloatingInset = 8.dp
+/** A floating sheet's corner radius; controls near its corners use [concentricCorner]. */
+internal val FloatingCorner = 32.dp
+
+/** The corner for something [gap] in from a floating sheet's rounded edge, so both curves share a centre. */
+internal fun concentricCorner(gap: Dp): Dp = (FloatingCorner - gap).coerceAtLeast(4.dp)
 
 /** The visible part of a floating sheet: inset and fully rounded at half height, square to the window's bottom when open. */
 private class FloatingSheetShape(
@@ -433,8 +439,8 @@ private class FloatingSheetShape(
         )
 }
 
-private fun Density.floatingShape(size: Size, state: SheetDragState): FloatingSheetShape {
-    val rest = 1f - state.expansion
+private fun Density.floatingShape(size: Size, state: SheetDragState, alwaysInset: Boolean): FloatingSheetShape {
+    val rest = if (alwaysInset) 1f else 1f - state.expansion
     val inset = FloatingInset.toPx() * rest
     // The window's bottom edge, in the panel's own coordinates, lifted by the inset.
     val visible = size.height - state.current - inset
@@ -442,15 +448,15 @@ private fun Density.floatingShape(size: Size, state: SheetDragState): FloatingSh
 }
 
 /** Glass fill, clip, shadow and a specular top edge that all follow [floatingShape]. */
-private fun Modifier.floatingSheetSurface(state: SheetDragState, fill: Color, side: Color, top: Color): Modifier =
+private fun Modifier.floatingSheetSurface(state: SheetDragState, fill: Color, side: Color, top: Color, alwaysInset: Boolean): Modifier =
     graphicsLayer {
-        shape = floatingShape(size, state)
+        shape = floatingShape(size, state, alwaysInset)
         clip = true
         shadowElevation = 24.dp.toPx()
         ambientShadowColor = Color.Black
         spotShadowColor = Color.Black
     }.drawWithContent {
-        val outline = floatingShape(size, state).createOutline(size, layoutDirection, this)
+        val outline = floatingShape(size, state, alwaysInset).createOutline(size, layoutDirection, this)
         drawOutline(outline, fill)
         drawContent()
         drawOutline(

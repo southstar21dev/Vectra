@@ -1,8 +1,13 @@
 package dev.southstar21.vectra.features.schedule
 
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
 import dev.southstar21.vectra.SafeList
 import dev.southstar21.vectra.core.auth.AuthRepository
 import dev.southstar21.vectra.core.data.KeyValueStore
+import dev.southstar21.vectra.core.data.OfflineCache
+import dev.southstar21.vectra.core.data.UserKeys
+import dev.southstar21.vectra.core.vault.testLinks
 import dev.southstar21.vectra.core.network.AuthState
 import dev.southstar21.vectra.core.network.AuthStore
 import dev.southstar21.vectra.core.network.CryptoClient
@@ -53,11 +58,13 @@ private val Feed = listOf(
     "SUMMARY:Algebra ( - ALG101-E01) - Dr. Smith - Tanóra", "LOCATION:B.101", "END:VEVENT", "END:VCALENDAR",
 ).joinToString("\r\n")
 
-/** What the proxy, the replace route, the stored Neptun rows and profile updates saw. */
+/** What Neptun, the old server copy of the classes and profile updates saw. */
 private class NeptunBackend {
     @Volatile var feedFetches = 0
     @Volatile var replaces = 0
     val profilePatches = SafeList<JsonObject>()
+    val user = mutableMapOf<String, kotlinx.serialization.json.JsonElement>()
+    val lock = Mutex()
     val deletedRows = SafeList<String>()
     val neptunRows = listOf("row-a", "row-b")
 }
@@ -76,7 +83,7 @@ private class PolicyHarness(private val profile: Map<String, String?>) {
         MockEngine { req ->
             val path = req.url.encodedPath
             when {
-                req.url.host == "script.google.com" -> { backend.feedFetches++; json(Feed) }
+                req.url.host == "neptun.example" -> { backend.feedFetches++; json(Feed) }
                 path == "/api/vectra/neptun/replace" -> { backend.replaces++; json("{}") }
                 path == "/api/vectra/crypto" -> {
                     val b = body(req)
@@ -88,8 +95,10 @@ private class PolicyHarness(private val profile: Map<String, String?>) {
                 path.startsWith("/api/collections/users/") && req.method == HttpMethod.Patch -> {
                     val b = body(req)
                     backend.profilePatches += b
-                    json(JsonObject(b + mapOf("id" to JsonPrimitive(Owner))).toString())
+                    backend.lock.withLock { backend.user += b }
+                    json(JsonObject(backend.lock.withLock { backend.user.toMap() }).toString())
                 }
+                path.startsWith("/api/collections/users/") -> json(JsonObject(backend.lock.withLock { backend.user.toMap() }).toString())
                 path.startsWith("/api/collections/neptun_schedule_events/") && req.method == HttpMethod.Delete -> {
                     backend.deletedRows += path.substringAfterLast('/')
                     json("")
@@ -108,12 +117,21 @@ private class PolicyHarness(private val profile: Map<String, String?>) {
     private val session = ScheduleSession(auth, connectivity)
     private val crypto = CryptoClient(pb, scope)
     private val classes = ScheduleEventsRepository(pb, crypto, kv, session)
-    val service = NeptunSyncService(pb, crypto, kv, auth, http, session, classes, { }, { replacedCount++ }, { nowMs })
+    val service = NeptunSyncService(testLinks(pb, auth, kv, scope), kv, auth, http, session, classes, { }, { replacedCount++ }, { nowMs })
+
+    /** When this device last fetched Neptun itself, or null when it never has. */
+    suspend fun localSyncedAt(): Long? = classes.localNeptun(Owner)?.syncedAtMs?.takeIf { it > 0 }
+
+    suspend fun localClasses(): List<ScheduleEvent>? = classes.localNeptun(Owner)?.events
+
+    suspend fun seedLocalSync(atMs: Long, events: List<ScheduleEvent> = emptyList()) =
+        OfflineCache(kv, UserKeys.NEPTUN_EVENTS, LocalNeptun.serializer()).write(Owner, LocalNeptun(events, atMs))
 
     suspend fun signIn() {
         val record = JsonObject(
             mapOf("id" to JsonPrimitive(Owner)) + profile.mapValues { (_, v) -> v?.let(::JsonPrimitive) ?: JsonNull },
         )
+        backend.lock.withLock { if (backend.user.isEmpty()) backend.user += record }
         store.save(AuthState("tok", record))
         // The profile is derived from the session on another coroutine.
         until { auth.profile.value?.let { it.neptunIcsUrl == profile["neptun_ics_url"] && it.neptunLastSync == profile["neptun_last_sync"] } == true }
@@ -144,7 +162,7 @@ private fun scenario(profile: Map<String, String?> = emptyMap(), test: suspend P
     }
 }
 
-private suspend fun until(condition: () -> Boolean) = withTimeout(30_000) { while (!condition()) delay(2) }
+private suspend fun until(condition: suspend () -> Boolean) = withTimeout(30_000) { while (!condition()) delay(2) }
 
 private fun iso(ms: Long) = Instant.fromEpochMilliseconds(ms).toString()
 
@@ -190,9 +208,17 @@ class NeptunSyncPolicyTest {
 
     @Test fun neverSyncedAccountWithALinkSyncsOnLaunch() = scenario(mapOf("neptun_ics_url" to FeedUrl)) {
         service.maybeAutoSync()
-        until { backend.replaces == 1 }
+        until { localSyncedAt() != null }
         assertEquals(1, backend.feedFetches)
         assertEquals(emptyList(), storedStamps())
+    }
+
+    @Test fun theClassesStayOnTheDeviceAndTheOldServerCopyIsDropped() = scenario(mapOf("neptun_ics_url" to FeedUrl)) {
+        assertEquals("2098/99/2", service.runSync(FeedUrl))
+        assertEquals(0, backend.replaces)
+        assertEquals(1, localClasses()?.size)
+        assertTrue(localClasses()!!.all { it.source == "neptun" && it.id.startsWith("neptun-") })
+        assertEquals(listOf("row-a", "row-b"), backend.deletedRows.sorted())
     }
 
     @Test fun noLinkMeansNoAutoSync() = scenario {
@@ -201,40 +227,31 @@ class NeptunSyncPolicyTest {
         assertEquals(0, backend.feedFetches)
     }
 
-    @Test fun aSyncUnderADayOldIsNotRepeated() = scenario(
-        mapOf("neptun_ics_url" to FeedUrl, "neptun_last_sync" to iso(Now - 23 * HourMs)),
-    ) {
+    @Test fun aSyncUnderADayOldIsNotRepeated() = scenario(mapOf("neptun_ics_url" to FeedUrl)) {
+        seedLocalSync(Now - 23 * HourMs)
         service.maybeAutoSync()
         settle()
         assertEquals(0, backend.feedFetches)
     }
 
-    @Test fun aSyncOverADayOldIsRepeated() = scenario(
-        mapOf("neptun_ics_url" to FeedUrl, "neptun_last_sync" to iso(Now - 25 * HourMs)),
-    ) {
+    @Test fun aSyncOverADayOldIsRepeated() = scenario(mapOf("neptun_ics_url" to FeedUrl)) {
+        seedLocalSync(Now - 25 * HourMs)
         service.maybeAutoSync()
-        until { backend.replaces == 1 }
+        until { localSyncedAt() == Now }
     }
 
-    @Test fun aPocketBaseSpaceSeparatedTimestampIsUnderstood() = scenario(
-        mapOf("neptun_ics_url" to FeedUrl, "neptun_last_sync" to iso(Now - HourMs).replace('T', ' ')),
+    @Test fun anotherDevicesRecentSyncDoesNotStopThisOne() = scenario(
+        mapOf("neptun_ics_url" to FeedUrl, "neptun_last_sync" to iso(Now - HourMs)),
     ) {
         service.maybeAutoSync()
-        settle()
-        assertEquals(0, backend.feedFetches)
-    }
-
-    @Test fun anUnreadableTimestampCountsAsNeverSynced() = scenario(
-        mapOf("neptun_ics_url" to FeedUrl, "neptun_last_sync" to "garbage"),
-    ) {
-        service.maybeAutoSync()
-        until { backend.replaces == 1 }
+        until { localSyncedAt() != null }
+        assertEquals(1, backend.feedFetches)
     }
 
     @Test fun autoSyncStartsOnlyOncePerSignIn() = scenario(mapOf("neptun_ics_url" to FeedUrl)) {
         service.maybeAutoSync()
         service.maybeAutoSync()
-        until { backend.replaces >= 1 }
+        until { localSyncedAt() != null }
         service.maybeAutoSync()
         settle()
         assertEquals(1, backend.feedFetches)
@@ -242,32 +259,44 @@ class NeptunSyncPolicyTest {
 
     @Test fun anotherSignInMayAutoSyncAgain() = scenario(mapOf("neptun_ics_url" to FeedUrl)) {
         service.maybeAutoSync()
-        until { backend.replaces == 1 }
-        // Let the first sync finish stamping the profile, or its reply would overwrite the next sign-in.
+        until { localSyncedAt() != null }
         until { service.neptunSyncStatus.value == NeptunSyncStatus.Success }
         settle()
-        // A day later the next sign-in (the profile as the server hands it back) syncs again.
+        // A day later the next sign-in syncs again.
         nowMs = Now + 25 * HourMs
-        signIn()
         service.onUserChanged()
         service.maybeAutoSync()
-        until { backend.replaces == 2 }
+        until { backend.feedFetches == 2 }
+    }
+
+    @Test fun aLinkRemovedElsewhereClearsTheClassesThisDeviceFetched() = scenario {
+        seedLocalSync(Now - HourMs, listOf(ScheduleEvent(id = "neptun-1", courseName = "Algebra", source = "neptun")))
+        service.maybeAutoSync()
+        until { localClasses()?.isEmpty() == true }
+        until { replacedCount == 1 }
     }
 
     // ---- saving and clearing the link --------------------------------------------------------
 
-    @Test fun clearingTheLinkRemovesTheSyncedRowsAndTheProfileFields() = scenario(mapOf("neptun_ics_url" to FeedUrl)) {
+    @Test fun clearingTheLinkRemovesTheClassesAndTheProfileFields() = scenario(mapOf("neptun_ics_url" to FeedUrl)) {
+        seedLocalSync(Now - HourMs, listOf(ScheduleEvent(id = "neptun-1", courseName = "Algebra", source = "neptun")))
         service.saveNeptunUrl("   ")
         assertEquals(listOf("row-a", "row-b"), backend.deletedRows.sorted())
+        assertEquals(emptyList(), localClasses())
         val patch = backend.profilePatches.single()
         assertEquals(JsonNull, patch["neptun_ics_url"])
+        assertEquals(JsonPrimitive(""), patch["neptun_link_e2e"])
         assertEquals(JsonNull, patch["neptun_last_sync"])
         assertEquals(1, replacedCount)
     }
 
-    @Test fun savingALinkStoresItEncrypted() = scenario {
+    @Test fun savingALinkSealsItSoTheServerNeverSeesIt() = scenario {
         service.saveNeptunUrl("  $FeedUrl ")
-        assertEquals("vc3:$FeedUrl", (backend.profilePatches.single()["neptun_ics_url"] as JsonPrimitive).content)
+        val sealed = (backend.profilePatches.last()["neptun_link_e2e"] as JsonPrimitive).content
+        assertTrue(sealed.startsWith("e2e1:"))
+        assertTrue(backend.profilePatches.none { FeedUrl in it.toString() })
+        assertEquals(JsonNull, backend.profilePatches.last()["neptun_ics_url"])
+        assertEquals(FeedUrl, service.savedNeptunUrl())
         assertEquals(emptyList(), backend.deletedRows)
     }
 

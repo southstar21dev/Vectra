@@ -10,6 +10,8 @@ import dev.southstar21.vectra.core.time.nowInBudapest
 import dev.southstar21.vectra.core.time.nowMs
 import dev.southstar21.vectra.core.util.runSuspendCatching
 import dev.southstar21.vectra.features.coursetracker.CourseTrackerRepository
+import dev.southstar21.vectra.features.moodle.MoodleRepository
+import dev.southstar21.vectra.features.moodle.planDeadlineReminders
 import dev.southstar21.vectra.features.schedule.ScheduleRepository
 import dev.southstar21.vectra.features.transit.data.TransitRepository
 import dev.southstar21.vectra.features.update.UpdateGate
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
@@ -47,6 +50,7 @@ class ReminderScheduler internal constructor(
     private val scope: CoroutineScope,
     private val updateGate: UpdateGate,
     crypto: CryptoClient,
+    private val moodle: MoodleRepository? = null,
 ) : SessionListener {
     private val store = ReminderPrefsStore(kv, auth, scope, crypto)
     internal val prefs: StateFlow<ReminderPrefs> = store.prefs
@@ -79,7 +83,12 @@ class ReminderScheduler internal constructor(
                 schedule.events,
                 schedule.items,
                 courseTracker.data,
-                combine(schedule.localReady, auth.session.map { it?.userId }, updateGate.state) { ready, user, locked -> Triple(ready, user, locked) },
+                combine(
+                    schedule.localReady,
+                    auth.session.map { it?.userId },
+                    updateGate.state,
+                    moodle?.snapshot?.map { it?.notify to it?.deadlines } ?: flowOf(null),
+                ) { ready, user, locked, _ -> Triple(ready, user, locked) },
             ) { _, _, _, _, _ -> }
             merge(inputs, replanRequests).debounce(1_500).collect { runSuspendCatching { reschedule() } }
         }
@@ -120,7 +129,8 @@ class ReminderScheduler internal constructor(
             notifier.scheduleReplan(null)
             return@withLock
         }
-        if (auth.session.value == null || !prefs.anyOn) {
+        val deadlines = planDeadlineReminders(moodle?.snapshot?.value, schedule.events.value, nowMs())
+        if (auth.session.value == null || (!prefs.anyOn && deadlines.isEmpty())) {
             apply(emptyList())
             notifier.scheduleReplan(null)
             return@withLock
@@ -135,8 +145,11 @@ class ReminderScheduler internal constructor(
                 courseTracker.isSessionHoliday(e.courseName, e.courseCode, e.semester, ymd, e.startTime)
             }
         }
-        var plan = planReminders(sessions, prefs, now).take(MaxScheduled)
+        // Deadlines get a fixed share, so a full week of classes can't push them out.
+        val deadlinePlan = deadlines.take(MaxDeadlineReminders)
+        var plan = (if (prefs.anyOn) planReminders(sessions, prefs, now) else emptyList()).take(MaxScheduled - deadlinePlan.size)
         if (!notifier.resolvesAtFireTime) plan = departures.bake(plan, now)
+        plan = (plan + deadlinePlan).sortedBy { it.atMs }
         apply(plan)
         // Nothing else restarts the process in a quiet week, so ask the system to replan daily.
         notifier.scheduleReplan(now + ReplanIntervalMs)
@@ -220,5 +233,7 @@ class ReminderScheduler internal constructor(
         const val LiveDeparturesBudgetMs = 5_000L
         /** iOS keeps at most 64 pending notifications per app. */
         const val MaxScheduled = 60
+        /** Of those, at most this many are deadline reminders. */
+        const val MaxDeadlineReminders = 16
     }
 }

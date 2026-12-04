@@ -4,13 +4,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.southstar21.vectra.AppGraph
 import dev.southstar21.vectra.core.designsystem.components.LocalToaster
-import dev.southstar21.vectra.core.designsystem.components.launchCatching
 import dev.southstar21.vectra.core.designsystem.icons.RemixIcons
 import dev.southstar21.vectra.core.designsystem.theme.Vectra
 import dev.southstar21.vectra.core.platform.PermissionKind
@@ -42,8 +40,12 @@ internal fun rememberSetupItems(graph: AppGraph, scrollTo: (SettingsAnchor) -> U
     return listOfNotNull(
         SetupItem(
             RemixIcons.CalendarLine, "Link your Neptun timetable", "Your classes, kept in sync",
-            done = profile?.let { !it.neptunIcsUrl.isNullOrBlank() }, actionLabel = "Link",
+            done = profile?.let { it.hasNeptunLink }, actionLabel = "Link",
         ) { navigator.push(Screen.NeptunImport) },
+        SetupItem(
+            RemixIcons.BookOpenLine, "Link your Moodle", "Deadlines, materials and grades",
+            done = profile?.let { it.hasMoodleLink }, actionLabel = "Link",
+        ) { navigator.linkSheet = LinkSheet.Moodle() },
         SetupItem(
             RemixIcons.TimeLine, "Class reminders", "A nudge before each class, with the room",
             done = prefs.beforeClass || prefs.nextClass, actionLabel = "Turn on",
@@ -70,14 +72,12 @@ internal fun rememberSetupItems(graph: AppGraph, scrollTo: (SettingsAnchor) -> U
     )
 }
 
-/** Push notifications (or, without push, the system permission), and turning them on from the card. */
+/** The system's notification permission, asked for from the card. */
 @Composable
 private fun rememberNotificationsSetup(graph: AppGraph): SetupItem {
     val c = Vectra.colors
     val repo = graph.notificationsRepository
     val toaster = LocalToaster.current
-    val scope = rememberCoroutineScope()
-    val subscribed by repo.subscribed.collectAsStateWithLifecycle()
     var granted by remember { mutableStateOf(repo.permissionGranted()) }
     LifecycleResumeEffect(repo) {
         granted = repo.permissionGranted()
@@ -86,16 +86,11 @@ private fun rememberNotificationsSetup(graph: AppGraph): SetupItem {
     val requester = rememberPermissionRequester(PermissionKind.Notifications)
     return SetupItem(
         RemixIcons.Notification3Line, "Notifications", "So reminders and departure alerts reach you",
-        done = if (repo.pushAvailable) subscribed else granted, actionLabel = "Allow",
+        done = granted, actionLabel = "Allow",
     ) {
         requester.request { ok ->
             granted = ok
-            when {
-                !ok -> toaster.error("Notifications are blocked. Allow them for Vectra in system settings.")
-                repo.pushAvailable -> scope.launchCatching({ repo.subscribe(); toaster.success("Push notifications enabled") }) {
-                    toaster.error(it.message ?: "Couldn't turn on push notifications")
-                }
-            }
+            if (!ok) toaster.error("Notifications are blocked. Allow them for Vectra in system settings.")
         }
     }
 }

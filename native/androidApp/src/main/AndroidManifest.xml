@@ -50,6 +50,12 @@
             </intent-filter>
         </receiver>
 
+        <!-- A university sign-in for linking Moodle; it keeps the moodlemobile:// redirect for Vectra. -->
+        <activity
+            android:name="dev.southstar21.vectra.platform.SignInWebActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Vectra" />
+
         <!-- A widget's style screen: the launcher opens it when the widget is added and on "Reconfigure". -->
         <activity
             android:name=".widget.WidgetStyleActivity"
@@ -135,5 +141,23 @@
                 <action android:name="android.intent.action.DATE_CHANGED" />
             </intent-filter>
         </receiver>
+        <!-- Pushes from the server (new sign-ins); Firebase starts only in builds with an FCM config. -->
+        <service
+            android:name=".VectraMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <!-- Lets the app the student picks open a downloaded Moodle file, only that file, only for a while. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_files" />
+        </provider>
     </application>
 </manifest>

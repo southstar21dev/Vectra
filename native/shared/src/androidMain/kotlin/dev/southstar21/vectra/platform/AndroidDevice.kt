@@ -165,4 +165,27 @@ class AndroidLauncher(private val context: Context) : Launcher {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }
+
+    /** Under the cache folder the app's FileProvider shares (res/xml/shared_files.xml). */
+    override fun fileCacheDir(): String = java.io.File(context.cacheDir, "opened-files").absolutePath
+
+    /**
+     * The file goes to the app the phone uses for its type, or Android asks which one ("Open
+     * with"), through a content link that only the chosen app can read, for as long as it has it.
+     */
+    override fun openFile(path: String, mimeType: String): Boolean {
+        val file = java.io.File(path)
+        val uri = runCatching { androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file) }.getOrNull() ?: return false
+        val type = mimeType.ifBlank { null }
+            ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+            ?: "application/octet-stream"
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (_: android.content.ActivityNotFoundException) {
+            false
+        }
+    }
 }

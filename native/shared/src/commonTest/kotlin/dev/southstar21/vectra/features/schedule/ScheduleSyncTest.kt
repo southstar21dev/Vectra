@@ -1,5 +1,6 @@
 package dev.southstar21.vectra.features.schedule
 
+import dev.southstar21.vectra.core.vault.testLinks
 import dev.southstar21.vectra.SafeList
 import dev.southstar21.vectra.core.data.KeyValueStore
 import dev.southstar21.vectra.core.data.OfflineCache
@@ -174,11 +175,11 @@ private class FakeBackend {
     }
 
     private fun isNeptunRoute(req: HttpRequestData, path: String) =
-        req.url.host == "script.google.com" || path.startsWith("/api/vectra/neptun/") || path.startsWith("/api/collections/users/")
+        req.url.host == "neptun.example" || path.startsWith("/api/vectra/neptun/") || path.startsWith("/api/collections/users/")
 
-    /** The ICS proxy, the Neptun replace route and profile updates (the sync stamps its time there). */
+    /** Neptun itself, the old Neptun replace route and profile updates (the sync stamps its time there). */
     private suspend fun MockRequestHandleScope.neptun(req: HttpRequestData, path: String): HttpResponseData = when {
-        req.url.host == "script.google.com" -> {
+        req.url.host == "neptun.example" -> {
             duringIcsFetch?.invoke()
             json(ics)
         }
@@ -277,7 +278,7 @@ private class Harness(val backend: FakeBackend, online: Boolean = true) {
     suspend fun start(local: ScheduleItemsState = ScheduleItemsState()) {
         kv.set(getScheduleItemsStorageKey(UserId), encodeScheduleItemsState(local))
         store.save(AuthState("tok", JsonObject(mapOf("id" to JsonPrimitive(UserId)))))
-        repo = ScheduleRepository(pb, CryptoClient(pb, scope), kv, connectivity, auth, http, scope, neptunListener)
+        repo = ScheduleRepository(pb, CryptoClient(pb, scope), kv, connectivity, auth, http, scope, neptunListener, testLinks(pb, auth, kv, scope))
         repo.onForeground()
         until { repo.localReady.value }
     }

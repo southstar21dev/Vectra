@@ -188,3 +188,24 @@ private fun SyncChoice(onResolve: (String) -> Unit) {
         VButton("Keep mine", { onResolve("local") }, variant = ButtonVariant.Primary, size = ButtonSize.Sm)
     }
 }
+
+/** MO_06a: a Moodle deadline, shaped like a task: type word, title, course, and the due time. */
+@Composable
+internal fun DeadlineCard(entry: DayEntry.Deadline, d: DayColors, timeFormat: TimeFormat, onClick: ((DayDeadline) -> Unit)?) {
+    val dl = entry.deadline
+    DayCard(
+        DayCardContent(
+            typeWord = dl.typeWord,
+            typeColor = StatusTone.Purple.color(),
+            title = dl.title,
+            subtitle = dl.subtitle,
+            time = TimeBlock.Due(formatTime(dl.dueTime, timeFormat)),
+            startColor = d.text,
+            struck = !dl.open,
+            clickLabel = "Open ${dl.title}",
+        ),
+        d,
+        onClick = onClick?.let { { it(dl) } },
+        trailing = null,
+    )
+}

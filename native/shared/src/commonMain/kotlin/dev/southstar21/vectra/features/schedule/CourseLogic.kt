@@ -75,6 +75,13 @@ private val Brackets = Regex("""[()\[\]{}]+""")
 private val NonTitleChars = Regex("""[^A-Za-z0-9À-ɏ]+""")
 private val Whitespace = Regex("""\s+""")
 private val CodeGroupSuffix = Regex("""[-_/\s]+(e|g|l)\d*$""", RegexOption.IGNORE_CASE)
+
+/** A code that starts with the class group ("E01-GM-EoA", "G05-GM-EoA"): the lecture and the seminar differ in it. */
+private val CodeGroupPrefix = Regex("""^\s*[egl]\d+[-_/\s]""", RegexOption.IGNORE_CASE)
+
+/** Whether [code] can't tell a course apart: absent, short ("E01") or the group in front. */
+internal fun isGroupOnlyCode(code: String?): Boolean =
+    code.isNullOrBlank() || getBaseCourseCode(code).length < 4 || CodeGroupPrefix.containsMatchIn(code)
 private val LooseTime = Regex("""^(\d{1,2}):(\d{1,2})""")
 
 /** An intensive keyword in the name, code or type. */
@@ -218,8 +225,9 @@ internal class CourseRules internal constructor(
     fun courseKey(courseCode: String?, courseName: String?, semester: String?): String {
         val baseCode = getBaseCourseCode(courseCode)
         val baseTitle = baseTitle(courseName)
-        // Short codes like "E01" are shared across courses; use the title then.
-        val base = if (baseCode.length >= 4) baseCode
+        // Short codes like "E01" are shared across courses, and a code with the group in front differs
+        // between a course's lecture and seminar; the title names the course then.
+        val base = if (!isGroupOnlyCode(courseCode)) baseCode
         else baseTitle.ifEmpty { baseCode.ifEmpty { courseCode?.ifEmpty { null } ?: courseName?.ifEmpty { null } ?: "unknown" } }
         return normalizeCourseKey(base, semester)
     }

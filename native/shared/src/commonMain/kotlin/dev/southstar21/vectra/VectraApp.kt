@@ -1,5 +1,9 @@
 package dev.southstar21.vectra
 
+import dev.southstar21.vectra.features.linking.LinkSheetsHost
+import dev.southstar21.vectra.features.linking.LinkingHost
+import dev.southstar21.vectra.features.moodle.MoodleDeadlinesProvider
+import dev.southstar21.vectra.features.moodle.MoodleDetailHost
 import dev.southstar21.vectra.features.coursetracker.CourseHubSheetHost
 import dev.southstar21.vectra.features.transit.live.LiveTrackerSheetHost
 import dev.southstar21.vectra.features.transit.nearby.NearbyExplorerHost
@@ -87,7 +91,8 @@ fun VectraApp(graph: AppGraph) {
             LocalToaster provides toaster,
             LocalAppPresented provides presented,
         ) {
-            OverlayRoot(overlays, topLayer = {
+            // Above the overlay layer, so sheets (the Course Hub among them) see Moodle too.
+            MoodleDeadlinesProvider(graph) { OverlayRoot(overlays, topLayer = {
                 ToasterHost(toaster)
                 if (showSplash) {
                     val appReady = restored && (cachedContentReady || cachedContentWaitOver)
@@ -111,6 +116,12 @@ fun VectraApp(graph: AppGraph) {
                     val navigator = rememberSaveable(session?.userId, saver = AppNavigator.Saver) { AppNavigator() }
                     val link by DeepLinks.pending.collectAsStateWithLifecycle()
                     LaunchedEffect(link) {
+                        val sheet = link?.let(DeepLinks::linkSheetFor)
+                        if (sheet != null) {
+                            navigator.linkSheet = sheet
+                            DeepLinks.pending.value = null
+                            return@LaunchedEffect
+                        }
                         val route = link?.let(DeepLinks::routeFor) ?: return@LaunchedEffect
                         navigator.navigate(route)
                         DeepLinks.pending.value = null
@@ -125,9 +136,12 @@ fun VectraApp(graph: AppGraph) {
                         CourseHubSheetHost(graph.courseTrackerRepository, graph.scheduleRepository, graph.connectivity, navigator)
                         WeatherRadarHost(graph.weatherRepository, navigator)
                         NearbyExplorerHost(graph.transitRepository, graph.deviceLocation, graph.auth, navigator)
+                        LinkingHost(graph, navigator)
+                        LinkSheetsHost(graph, navigator)
+                        MoodleDetailHost(graph)
                     }
                 }
-            }
+            } }
         }
     }
 }

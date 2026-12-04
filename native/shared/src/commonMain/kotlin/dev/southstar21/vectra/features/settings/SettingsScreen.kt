@@ -80,6 +80,8 @@ internal enum class SettingsAnchor { Account, Commute }
 internal fun SettingsScreen(
     graph: AppGraph,
     neptunSection: (@Composable () -> Unit)? = null,
+    moodleSection: (@Composable () -> Unit)? = null,
+    devicesSection: (@Composable () -> Unit)? = null,
     locationRow: (@Composable () -> Unit)? = null,
     neptunDangerRows: List<@Composable () -> Unit> = emptyList(),
     setupItems: @Composable (scrollTo: (SettingsAnchor) -> Unit) -> List<SetupItem> = { emptyList() },
@@ -102,6 +104,8 @@ internal fun SettingsScreen(
                 SettingsSection("Account", tilt = StampTilt.Right, rows = accountRows(graph.auth) + passkeyRows(graph.passkeyRepository))
             }
             neptunSection?.let { section -> Reveal(3) { section() } }
+            moodleSection?.let { section -> Reveal(3) { section() } }
+            devicesSection?.let { section -> Reveal(3) { section() } }
             Reveal(4) {
                 SettingsSection(
                     "Class reminders",
@@ -245,62 +249,43 @@ private fun PushNotificationsRow(repo: NotificationsRepository, launcher: Launch
     val c = Vectra.colors
     val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
-    val subscribed by repo.subscribed.collectAsStateWithLifecycle()
     var busy by remember { mutableStateOf(false) }
     var granted by remember { mutableStateOf(repo.permissionGranted()) }
-    LaunchedEffect(repo) { repo.check() }
     // Settings stays composed in its tab, so re-read the OS permission when the app returns.
     LifecycleResumeEffect(repo) {
         granted = repo.permissionGranted()
         onPauseOrDispose { }
     }
     val requester = rememberPermissionRequester(PermissionKind.Notifications)
-    val on = if (repo.pushAvailable) subscribed else granted
     SettingsRow(
-        if (on) RemixIcons.Notification3Line else RemixIcons.NotificationOffLine,
+        if (granted) RemixIcons.Notification3Line else RemixIcons.NotificationOffLine,
         "Push notifications",
-        when {
-            !repo.pushAvailable && granted -> "System notifications allowed"
-            !repo.pushAvailable -> "Allow notifications for departure and class alerts"
-            subscribed -> "Enabled on this device"
-            else -> "Get alerts even when Vectra is closed"
-        },
+        if (granted) "Reminders, departures and new sign-ins" else "Allow notifications for departure and class alerts",
     ) {
-        VToggle(on, { checked ->
+        VToggle(granted, { checked ->
             busy = true
             if (checked) {
                 requester.request { ok ->
                     granted = ok
-                    if (!ok) { busy = false; toaster.error("Notifications are blocked. Allow them for Vectra in system settings.") }
-                    else if (!repo.pushAvailable) busy = false
-                    else scope.launchCatching({ repo.subscribe(); busy = false; toaster.success("Push notifications enabled and synced") }) { busy = false; toaster.error(it.message ?: "Failed to toggle push notifications") }
+                    busy = false
+                    if (!ok) toaster.error("Notifications are blocked. Allow them for Vectra in system settings.")
                 }
-            } else if (!repo.pushAvailable) {
-                // Without push the switch mirrors the system permission, which only system settings can revoke.
+            } else {
+                // The switch mirrors the system permission, which only system settings can revoke.
                 busy = false
                 launcher.openAppSettings()
-            } else {
-                scope.launchCatching({ repo.unsubscribe(); busy = false; toaster.show("Push notifications disabled") }) { busy = false }
             }
         }, loading = busy, label = "Push notifications")
     }
 }
 
-/** The Permissions footer: a test alert, through the server when subscribed, else a local one. */
+/** The Permissions footer: a local test alert. */
 @Composable
 private fun TestNotificationLink(repo: NotificationsRepository) {
     val toaster = LocalToaster.current
-    val scope = rememberCoroutineScope()
-    val subscribed by repo.subscribed.collectAsStateWithLifecycle()
-    var sending by remember { mutableStateOf(false) }
-    SettingsFooterLink(RemixIcons.SendPlaneLine, "Send a test notification", "An alert to this device", busy = sending, onClick = {
-        sending = true
-        if (subscribed) {
-            scope.launchCatching({ val n = repo.sendServerTest(); sending = false; toaster.success("Server test push delivered to $n device(s)!") }) { sending = false; toaster.error(it.message ?: "Test failed") }
-        } else {
-            val shown = repo.showLocal("Vectra Local Alert 🚀", if (repo.pushAvailable) "Local notifications are active. Enable push notifications above for alerts while Vectra is closed." else "Notifications are working on this device.")
-            sending = false
-            if (!shown) toaster.error("Notifications are blocked. Allow them for Vectra in system settings.")
+    SettingsFooterLink(RemixIcons.SendPlaneLine, "Send a test notification", "An alert to this device", onClick = {
+        if (!repo.showLocal("Vectra test", "Notifications are working on this device.")) {
+            toaster.error("Notifications are blocked. Allow them for Vectra in system settings.")
         }
     })
 }

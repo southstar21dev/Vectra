@@ -19,6 +19,10 @@ import dev.southstar21.vectra.features.coursetracker.CourseHubPane
 import dev.southstar21.vectra.features.schedule.ClassEditorScreen
 import dev.southstar21.vectra.features.schedule.ItemEditorScreen
 import dev.southstar21.vectra.features.schedule.NeptunImportScreen
+// Linking and Moodle
+import dev.southstar21.vectra.features.linking.LinkedDevicesSection
+import dev.southstar21.vectra.features.moodle.MoodleSettings
+import dev.southstar21.vectra.features.moodle.moodleDangerRows
 
 /** The page shown for each tab. */
 @Composable
@@ -32,8 +36,10 @@ internal fun TabPage(graph: AppGraph, route: Route) {
         Route.Settings -> SettingsScreen(
             graph,
             neptunSection = { NeptunSettings(graph.scheduleRepository, graph.auth) },
+            moodleSection = { MoodleSettings(graph) },
+            devicesSection = { LinkedDevicesSection(graph) },
             locationRow = { LocationSettingRow(graph.weatherRepository) },
-            neptunDangerRows = neptunDangerRows(graph.scheduleRepository, graph.auth),
+            neptunDangerRows = neptunDangerRows(graph.scheduleRepository, graph.auth) + moodleDangerRows(graph),
             setupItems = { scrollTo -> rememberSetupItems(graph, scrollTo) },
         )
     }
@@ -57,6 +63,7 @@ internal fun PushedScreen(graph: AppGraph, navigator: AppNavigator, screen: Scre
         is Screen.ClassEditor -> ClassEditorScreen(graph.scheduleRepository, graph.courseTrackerHooks, screen.eventId, onBack = back)
         is Screen.ItemEditor -> ItemEditorScreen(graph.scheduleRepository, screen.itemId, screen.kind, screen.reopen, onBack = back)
         Screen.NeptunImport -> NeptunImportScreen(graph.scheduleRepository, graph.auth, onBack = back)
+        // Linking and Moodle
     }
 }
 

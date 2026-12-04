@@ -103,8 +103,8 @@ internal fun NeptunImportScreen(repo: ScheduleRepository, auth: AuthRepository, 
     val scope = rememberCoroutineScope()
     val exit = rememberExitOnce(onBack)
     var subscriptionUrl by remember { mutableStateOf("") }
-    // A saved link shows the "saved" card at once; its decrypted URL follows below.
-    var secureConnected by remember { mutableStateOf(!profile?.neptunIcsUrl.isNullOrBlank()) }
+    // A saved link shows the "saved" card at once; its URL, opened with the vault key, follows below.
+    var secureConnected by remember { mutableStateOf(profile?.hasNeptunLink == true) }
     var error by remember { mutableStateOf<String?>(null) }
     var parsed by remember { mutableStateOf<List<ParsedIcsEvent>>(emptyList()) }
     var parseErrors by remember { mutableStateOf<List<IcsParseError>>(emptyList()) }
@@ -113,10 +113,10 @@ internal fun NeptunImportScreen(repo: ScheduleRepository, auth: AuthRepository, 
     var saving by remember { mutableStateOf(false) }
     var scrolled by remember { mutableStateOf(false) }
 
-    // The profile is the single source of truth for the saved link. It decrypts after
+    // The profile is the single source of truth for the saved link. It is opened after
     // the screen opens, and again whenever this flow saves a new one.
     var initialUrl by remember { mutableStateOf("") }
-    LaunchedEffect(profile?.neptunIcsUrl) { initialUrl = runSuspendCatching { repo.savedNeptunUrl() }.getOrDefault("") }
+    LaunchedEffect(profile?.neptunLinkE2e, profile?.neptunIcsUrl) { initialUrl = runSuspendCatching { repo.savedNeptunUrl() }.getOrDefault("") }
     var prevInitial by remember { mutableStateOf("") }
     if (initialUrl != prevInitial) {
         prevInitial = initialUrl
@@ -136,8 +136,8 @@ internal fun NeptunImportScreen(repo: ScheduleRepository, auth: AuthRepository, 
             repo.saveNeptunUrl(url, claimFirstSync = true)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Throwable) {
-            toaster.error("Failed to save Neptun URL", "The encryption service is unavailable. Please try again.")
+        } catch (e: Throwable) {
+            toaster.error("Failed to save Neptun URL", neptunSaveProblem(e))
         }
     }
 

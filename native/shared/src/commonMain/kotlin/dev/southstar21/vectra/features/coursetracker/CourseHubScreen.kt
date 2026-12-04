@@ -1,5 +1,6 @@
 package dev.southstar21.vectra.features.coursetracker
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.draw.clip
 import dev.southstar21.vectra.core.designsystem.theme.Radius
 import androidx.compose.foundation.ScrollState
@@ -74,7 +75,22 @@ import dev.southstar21.vectra.core.designsystem.theme.vtext
 import dev.southstar21.vectra.navigation.AppNavigator
 import kotlinx.coroutines.launch
 
-private enum class TrackerTab(val label: String) { Attendance("Attendance"), Grades("Grades"), Rules("Rules") }
+private enum class TrackerTab(val label: String) { Attendance("Attendance"), Grades("Grades"), Rules("Rules"), Moodle("Moodle") }
+
+/**
+ * What Moodle adds to a course's hub, when Moodle is linked: a fourth tab, and a block under
+ * the Grades page. Provided from the app root, so the tracker does not depend on Moodle.
+ */
+internal class CourseHubMoodle(
+    /** Whether [courseKey] has a Moodle course to show. */
+    val has: @Composable (courseKey: String) -> Boolean,
+    val tab: @Composable (courseKey: String) -> Unit,
+    val grades: @Composable (courseKey: String) -> Unit,
+    /** The offer to read the grading rules from the course's syllabus; [applied]: done before. */
+    val syllabus: @Composable (courseKey: String, courseName: String, applied: Boolean, onApply: (SyllabusRules) -> Unit) -> Unit,
+)
+
+internal val LocalCourseHubMoodle = staticCompositionLocalOf<CourseHubMoodle?> { null }
 
 /** Order-independent identity of a session list (slot + mark). */
 private fun sessionsSignature(sessions: List<AttendanceSession>): String =
@@ -194,13 +210,14 @@ private fun CourseHubFor(
         if (surface == HubSurface.Sheet) Box(Modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) { Spinner() }
         return
     }
-    CourseHub(repo, course, events, online, exit, surface)
+    CourseHub(repo, course, courseKey, events, online, exit, surface)
 }
 
 @Composable
 private fun CourseHub(
     repo: CourseTrackerRepository,
     course: CourseTrackerCourse,
+    courseKey: String,
     events: List<ScheduleEvent>,
     online: Boolean,
     onBack: () -> Unit,
@@ -212,10 +229,12 @@ private fun CourseHub(
     val scope = rememberCoroutineScope()
     val appToaster = LocalToaster.current
     val toast = remember(appToaster) { UndoToastState(appToaster) }
-    val tabs = TrackerTab.entries
+    val moodle = LocalCourseHubMoodle.current
+    val withMoodle = moodle?.has?.invoke(courseKey) == true
+    val tabs = remember(withMoodle) { TrackerTab.entries.filter { it != TrackerTab.Moodle || withMoodle } }
     val pager = rememberPagerState { tabs.size }
-    // One scroll position per page, so swiping back finds a page where it was left.
-    val scrolls = remember { tabs.map { ScrollState(0) } }
+    // One scroll position per tab, so swiping back finds a page where it was left.
+    val scrolls = remember { TrackerTab.entries.map { ScrollState(0) } }
     var viewportTop by remember { mutableFloatStateOf(0f) }
     val reduceMotion = Vectra.reduceMotion
 
@@ -284,15 +303,16 @@ private fun CourseHub(
     }
 
     // The pill follows the page a swipe is heading for, not only where it settles.
-    val selected = tabs[pager.targetPage]
+    val selected = tabs[pager.targetPage.coerceAtMost(tabs.lastIndex)]
     // Derived, so scrolling recomposes only when the bar's hairline flips.
-    val scrolled by remember { derivedStateOf { scrolls[pager.currentPage].value > 2 } }
+    val scrolled by remember(tabs) { derivedStateOf { scrolls[tabs[pager.currentPage.coerceAtMost(tabs.lastIndex)].ordinal].value > 2 } }
     val sheet = surface == HubSurface.Sheet
     val tabRow: @Composable (Modifier) -> Unit = { modifier ->
         VTabs(selected, tabs, { next ->
             scope.launch {
-                if (reduceMotion) pager.scrollToPage(next.ordinal)
-                else pager.animateScrollToPage(next.ordinal, animationSpec = VectraSprings.settle())
+                val page = tabs.indexOf(next).coerceAtLeast(0)
+                if (reduceMotion) pager.scrollToPage(page)
+                else pager.animateScrollToPage(page, animationSpec = VectraSprings.settle())
             }
         }, modifier) { t, _ ->
             VIcon(
@@ -300,6 +320,7 @@ private fun CourseHub(
                     TrackerTab.Attendance -> RemixIcons.CalendarCheckLine
                     TrackerTab.Grades -> RemixIcons.AwardLine
                     TrackerTab.Rules -> RemixIcons.EqualizerLine
+                    TrackerTab.Moodle -> RemixIcons.GraduationCapLine
                 },
             )
             VText(t.label, maxLines = 1)
@@ -330,7 +351,7 @@ private fun CourseHub(
             modifier = Modifier.weight(1f).fillMaxWidth().then(if (sheet) Modifier.topRule(rule) else Modifier.background(c.surfacePrimary)),
             beyondViewportPageCount = 1,
         ) { page ->
-            val scroll = scrolls[page]
+            val scroll = scrolls[tabs[page].ordinal]
             Column(Modifier.fillMaxSize()) {
                 ScrollBody(
                     modifier = Modifier.onGloballyPositioned { viewportTop = it.positionInRoot().y },
@@ -353,21 +374,34 @@ private fun CourseHub(
                             scroll = scroll,
                             viewportTop = { viewportTop },
                         )
-                        TrackerTab.Grades -> PointsTab(
-                            tracker = tracker,
-                            online = online,
-                            onAddAssessment = { repo.addAssessment(identity, it) },
-                            onUpdateAssessment = { id, transform -> repo.updateAssessment(identity, id, transform) },
-                            onRemoveAssessment = { repo.removeAssessment(identity, it) },
-                            toast = toast,
-                        )
-                        TrackerTab.Rules -> SettingsTab(
-                            tracker = tracker,
-                            online = online,
-                            onUpdateLimits = { repo.updateLimits(identity, it) },
-                            onUpdateGradingScale = { repo.updateGradingScale(identity, it) },
-                            onConfirmSettings = { repo.confirmTrackerSettings(identity) },
-                        )
+                        TrackerTab.Grades -> Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                            // Until the syllabus's parts are in, offer to read them.
+                            if (withMoodle && tracker.points.components.isEmpty()) {
+                                moodle.syllabus(courseKey, tracker.courseName, false) { repo.applySyllabus(identity, it) }
+                            }
+                            PointsTab(
+                                tracker = tracker,
+                                online = online,
+                                onAddAssessment = { repo.addAssessment(identity, it) },
+                                onUpdateAssessment = { id, transform -> repo.updateAssessment(identity, id, transform) },
+                                onRemoveAssessment = { repo.removeAssessment(identity, it) },
+                                toast = toast,
+                            )
+                            if (withMoodle) moodle.grades(courseKey)
+                        }
+                        TrackerTab.Rules -> Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                            if (withMoodle) {
+                                moodle.syllabus(courseKey, tracker.courseName, tracker.points.components.isNotEmpty()) { repo.applySyllabus(identity, it) }
+                            }
+                            SettingsTab(
+                                tracker = tracker,
+                                online = online,
+                                onUpdateLimits = { repo.updateLimits(identity, it) },
+                                onUpdateGradingScale = { repo.updateGradingScale(identity, it) },
+                                onConfirmSettings = { repo.confirmTrackerSettings(identity) },
+                            )
+                        }
+                        TrackerTab.Moodle -> moodle?.tab?.invoke(courseKey)
                     }
                 }
             }

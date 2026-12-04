@@ -95,7 +95,7 @@ internal fun isCalendarLink(text: String): Boolean {
 }
 
 /**
- * Checks [link] really serves a calendar, then saves it (encrypted). True when it was saved; a link that
+ * Checks [link] really serves a calendar, then saves it (sealed with the account's vault key). True when it was saved; a link that
  * fails the check is never stored, so the row cannot claim "Connected" for something that cannot sync.
  */
 private suspend fun connectNeptunLink(repo: ScheduleRepository, toaster: Toaster, link: String): Boolean {
@@ -104,16 +104,16 @@ private suspend fun connectNeptunLink(repo: ScheduleRepository, toaster: Toaster
         toaster.error(problem.first, problem.second)
         return false
     }
-    return try {
-        repo.saveNeptunUrl(link)
-        toaster.success("Neptun URL saved successfully")
-        true
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Throwable) {
-        toaster.error("Failed to save Neptun URL", "The encryption service is unavailable. Please try again.")
-        false
-    }
+    return runSuspendCatching { repo.saveNeptunUrl(link) }.fold(
+        onSuccess = {
+            toaster.success("Neptun URL saved successfully")
+            true
+        },
+        onFailure = {
+            toaster.error("Failed to save Neptun URL", neptunSaveProblem(it))
+            false
+        },
+    )
 }
 
 /** Title and detail of what is wrong with [link], or null when it serves a calendar with classes. */
@@ -184,7 +184,7 @@ internal fun NeptunSettings(repo: ScheduleRepository, auth: AuthRepository) {
     val lastSyncMs = parseSyncTimestamp(profile?.neptunLastSync)
     val counter = syncCounterText(lastSyncMs, now)
 
-    LaunchedEffect(profile?.neptunIcsUrl) {
+    LaunchedEffect(profile?.neptunLinkE2e, profile?.neptunIcsUrl) {
         savedUrl = runSuspendCatching { repo.savedNeptunUrl() }.getOrDefault("")
         urlInput = "" // Cleared for security.
     }

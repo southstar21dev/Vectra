@@ -17,13 +17,21 @@ class UserKeysTest {
                 "vectra_neptun",
                 "vectra.weather.snapshot",
                 "vectra.deviceLocation",
+                "vectra_vault_key",
+                "vectra_device_id",
+                "vectra_local_neptun_events",
+                "vectra_moodle_cache",
             ),
             UserKeys.all.map { it.base },
         )
     }
 
     @Test fun offlineQueueAndLargeKeysAreSubsetsOfTheScopedKeys() {
-        assertEquals(setOf("vectra_schedule_items", "vectra_course_tracker_cache"), OfflineQueueKeyPrefixes.toSet())
+        // The vault key and this device's id survive a lapsed session, so the same account need not pair again.
+        assertEquals(
+            setOf("vectra_schedule_items", "vectra_course_tracker_cache", "vectra_vault_key", "vectra_device_id"),
+            OfflineQueueKeyPrefixes.toSet(),
+        )
         assertTrue(LargeValueKeyPrefixes.all { it in UserScopedKeyPrefixes })
         assertEquals(UserKeys.all.size, UserKeys.all.map { it.base }.toSet().size)
     }

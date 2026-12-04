@@ -8,5 +8,5 @@ internal fun applyUpsertTracker(data: CourseTrackerData, tracker: CourseTracker,
         attendance = tracker.attendance.copy(sessions = deduplicateSessions(tracker.attendance.sessions)),
         updatedAt = now,
     )
-    return data.copy(trackers = commitTracker(data.trackers, canonicalKey, cleaned, tracker.courseKey.takeIf { it != canonicalKey }))
+    return data.copy(trackers = commitTracker(data.trackers, canonicalKey, cleaned, listOfNotNull(tracker.courseKey.takeIf { it != canonicalKey })))
 }

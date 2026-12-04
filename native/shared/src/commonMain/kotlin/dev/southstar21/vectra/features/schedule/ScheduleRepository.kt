@@ -7,6 +7,8 @@ import dev.southstar21.vectra.core.platform.Connectivity
 import dev.southstar21.vectra.core.time.nowInBudapest
 import dev.southstar21.vectra.core.util.runSuspendCatching
 import dev.southstar21.vectra.core.auth.AuthRepository
+import dev.southstar21.vectra.core.vault.Links
+import dev.southstar21.vectra.core.vault.VaultState
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,15 +38,16 @@ internal class ScheduleRepository(
     http: HttpClient,
     private val scope: CoroutineScope,
     neptunSync: NeptunSyncListener,
+    links: Links,
 ) {
     private val session = ScheduleSession(auth, connectivity)
     private val classes = ScheduleEventsRepository(pb, crypto, kv, session)
     private val itemsSync = ScheduleItemsSync(pb, crypto, kv, session, classes, scope)
-    private val neptun = NeptunSyncService(pb, crypto, kv, auth, http, session, classes, neptunSync, ::onScheduleReplaced)
+    private val neptun = NeptunSyncService(links, kv, auth, http, session, classes, neptunSync, ::onScheduleReplaced)
 
     val isOnline: StateFlow<Boolean> get() = connectivity.online
 
-    /** Every decrypted class: manual schedule_events + neptun_schedule_events, tagged by source. */
+    /** Every class: manual ones from the cloud and this device's Neptun ones, tagged by source. */
     val events: StateFlow<List<ScheduleEvent>> get() = classes.events
     val eventsLoading: StateFlow<Boolean> get() = classes.eventsLoading
     val eventsError: StateFlow<String?> get() = classes.eventsError
@@ -89,6 +92,10 @@ internal class ScheduleRepository(
         }
         scope.launch {
             auth.profile.collect { maybeAutoSync() }
+        }
+        // A device that was just linked can open the Neptun link now: its first sync starts at once.
+        scope.launch {
+            links.vaultState.collect { if (it is VaultState.Ready) maybeAutoSync() }
         }
     }
 

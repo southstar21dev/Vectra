@@ -1,5 +1,8 @@
 package dev.southstar21.vectra.features.widgets
 
+import dev.southstar21.vectra.features.moodle.MoodleRepository
+import dev.southstar21.vectra.features.moodle.deadlineWidgetSessions
+import kotlinx.coroutines.flow.flowOf
 import dev.southstar21.vectra.core.auth.AuthRepository
 import dev.southstar21.vectra.core.auth.SessionListener
 import dev.southstar21.vectra.core.platform.WidgetHost
@@ -44,6 +47,7 @@ class WidgetPublisher internal constructor(
     private val scope: CoroutineScope,
     private val updateGate: UpdateGate,
     private val appearance: AppearanceRepository,
+    private val moodle: MoodleRepository? = null,
 ) : SessionListener {
     private val lock = Mutex()
     private var started = false
@@ -61,7 +65,8 @@ class WidgetPublisher internal constructor(
                 schedule.localReady,
                 auth.session.map { it?.userId },
             ) { _, _, _, _, _ -> }
-            combine(inputs, updateGate.state, appearance.prefs.map { it.timeFormat }) { _, _, _ -> }
+            val deadlines = moodle?.snapshot?.map { it?.deadlines to it?.overrides } ?: flowOf(null)
+            combine(inputs, updateGate.state, appearance.prefs.map { it.timeFormat }, deadlines) { _, _, _, _ -> }
                 .debounce(1_000)
                 .collect { runSuspendCatching { publish() } }
         }
@@ -103,7 +108,11 @@ class WidgetPublisher internal constructor(
             val sessions = expandSessions(events, items, includeItems = true, from = monday, days = days) { e, ymd ->
                 courseTracker.isSessionHoliday(e.courseName, e.courseCode, e.semester, ymd, e.startTime)
             }
-            encodeWidgetSnapshot(buildWidgetSnapshot(sessions, nowMs(), hour12))
+            val from = budapestMs(monday, "00:00") ?: 0L
+            val until = budapestMs(monday.plus(DatePeriod(days = days)), "00:00") ?: Long.MAX_VALUE
+            val due = deadlineWidgetSessions(moodle?.snapshot?.value, events, from, until)
+            val built = buildWidgetSnapshot(sessions, nowMs(), hour12)
+            encodeWidgetSnapshot(built.copy(sessions = (built.sessions + due).sortedWith(compareBy<WidgetSession> { it.startMs }.thenBy { it.endMs })))
         }
         host.publish(snapshot)
         true

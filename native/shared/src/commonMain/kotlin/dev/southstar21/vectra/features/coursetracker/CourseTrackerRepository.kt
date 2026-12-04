@@ -347,16 +347,23 @@ internal class CourseTrackerRepository(
     /** The Course Hub's sessions regenerated from the timetable. */
     fun replaceSessions(identity: CourseIdentity, sessions: List<AttendanceSession>) = update { applySessions(it, identity, sessions) }
 
-    fun addAssessment(identity: CourseIdentity, item: AssessmentItem) = update { d -> applyAssessments(d, identity) { it + item } }
+    fun addAssessment(identity: CourseIdentity, item: AssessmentItem) = update { d -> applyAddAssessment(d, identity, item) }
 
     fun updateAssessment(identity: CourseIdentity, itemId: String, transform: (AssessmentItem) -> AssessmentItem) =
         update { d -> applyAssessments(d, identity) { list -> list.map { if (it.id == itemId) transform(it) else it } } }
 
-    fun removeAssessment(identity: CourseIdentity, itemId: String) = update { d -> applyAssessments(d, identity) { list -> list.filter { it.id != itemId } } }
+    fun removeAssessment(identity: CourseIdentity, itemId: String) = update { d -> applyRemoveAssessment(d, identity, itemId) }
+
+    /** Moodle grades into the trackers (see [applyMoodleGrades]); writes only when something changed. */
+    internal fun importMoodleGrades(byKey: Map<String, List<ImportedGrade>>) {
+        if (applyMoodleGrades(_data.value, byKey) === _data.value) return
+        update { applyMoodleGrades(it, byKey) }
+    }
 
     fun updateGradingScale(identity: CourseIdentity, scale: List<GradingScaleTier>) = update { applyGradingScale(it, identity, scale) }
     fun updateLimits(identity: CourseIdentity, limits: TrackerLimits) = update { applyLimits(it, identity, limits) }
     fun confirmTrackerSettings(identity: CourseIdentity) = update { applyConfirmSettings(it, identity) }
+    fun applySyllabus(identity: CourseIdentity, rules: SyllabusRules) = update { applySyllabusRules(it, identity, rules) }
 
     /** Whether the class at [dateStr]/[startTime] was marked "No class" (dashboard hides it). */
     fun isSessionHoliday(courseName: String, courseCode: String?, semester: String?, dateStr: String?, startTime: String?): Boolean =

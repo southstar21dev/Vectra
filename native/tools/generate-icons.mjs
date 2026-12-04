@@ -48,7 +48,7 @@ package dev.southstar21.vectra.core.designsystem.icons
 
 import androidx.compose.ui.graphics.vector.ImageVector
 
-object RemixIcons {
+internal object RemixIcons {
 ${entries.join('\n')}
 }
 `;

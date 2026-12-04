@@ -58,7 +58,10 @@ internal fun reconcileTrackersWithSchedule(existing: CourseTrackerData, events: 
 
     for ((key, info) in courses) {
         val identity = CourseIdentity(courseCode = info.code, courseName = info.name, semester = info.semester)
-        val found = findTrackerInStore(next, key, identity)
+        val found = findTrackerInStore(next, key, identity).let { f ->
+            val strays = if (f.tracker != null && f.legacyKeys.isEmpty()) findStrayTrackers(next, key, identity, courses.keys) else emptyList()
+            if (strays.isEmpty()) f else TrackerLookup(key, combineTrackers(listOf(f.tracker!!) + strays.map { it.second }), strays.map { it.first })
+        }
         val tracker = found.tracker
         val existingSessions = tracker?.attendance?.sessions.orEmpty()
         val generated = generateSessionsFromScheduleEvents(
@@ -79,13 +82,13 @@ internal fun reconcileTrackersWithSchedule(existing: CourseTrackerData, events: 
             )
             // Only a tracker whose content changed gets a fresh updatedAt: bumping
             // every tracker would make this device win merges it should lose.
-            val changed = found.legacyKey != null ||
+            val changed = found.legacyKeys.isNotEmpty() ||
                 tracker.courseKey != key ||
                 merged.instructor != tracker.instructor ||
                 merged.location != tracker.location ||
                 merged.color != tracker.color ||
                 generated != existingSessions
-            if (changed) next = commitTracker(next, key, merged.copy(updatedAt = now), found.legacyKey)
+            if (changed) next = commitTracker(next, key, merged.copy(updatedAt = now), found.legacyKeys)
         } else {
             val created = createDefaultTracker(info.name, info.code, info.semester, info.instructor.nonEmpty(), info.location.nonEmpty(), info.color.nonEmpty())
             next = LinkedHashMap(next).apply { put(key, created.copy(courseKey = key, attendance = created.attendance.copy(sessions = generated))) }

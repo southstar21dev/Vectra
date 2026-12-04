@@ -28,8 +28,20 @@ interface LocationProvider {
     fun watch(): Flow<GeoFix>
 }
 
-/** Opens external URLs / settings. */
+/** Opens external URLs / settings, and downloaded files in the phone's own apps. */
 interface Launcher {
     fun openUrl(url: String)
     fun openAppSettings()
+
+    /**
+     * A private folder for files downloaded to be opened (a Moodle PDF, slides), which the system
+     * may clear when space runs low; null where files can't be opened.
+     */
+    fun fileCacheDir(): String? = null
+
+    /**
+     * Hands the file at [path] (inside [fileCacheDir]) to the phone: its default app for
+     * [mimeType], or the choice of apps, or the system viewer. False when nothing can open it.
+     */
+    fun openFile(path: String, mimeType: String): Boolean = false
 }

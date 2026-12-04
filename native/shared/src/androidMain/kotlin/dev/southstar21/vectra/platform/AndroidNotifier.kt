@@ -41,6 +41,14 @@ class AndroidNotifier(private val context: Context, private val smallIcon: Int, 
                     description = "Departures of your line to uni and back home"
                     vibrationPattern = longArrayOf(0, 100, 50, 100)
                 },
+                NotificationChannel(CHANNEL_DEADLINES, "Moodle deadlines", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "A day and two hours before something is due"
+                    vibrationPattern = longArrayOf(0, 100, 50, 100)
+                },
+                NotificationChannel(CHANNEL_SIGN_INS, "New sign-ins", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "A new device signed in to your account"
+                    vibrationPattern = longArrayOf(0, 100, 50, 100)
+                },
             ),
         )
         ReminderRuntime.notifier = this
@@ -62,6 +70,29 @@ class AndroidNotifier(private val context: Context, private val smallIcon: Int, 
         @Suppress("MissingPermission")
         NotificationManagerCompat.from(context).notify(tag ?: title, 0, n)
         return true
+    }
+
+    /**
+     * A device of the account signed in and waits for its links (a push from the server). Tapping
+     * opens "Link this phone?", the actions go straight to the camera or to signing it out.
+     */
+    fun postNewSignIn(deviceId: String, title: String, body: String, url: String) {
+        if (!permissionGranted()) return
+        val code = deviceId.hashCode()
+        val sep = if ('?' in url) '&' else '?'
+        val n = NotificationCompat.Builder(context, CHANNEL_SIGN_INS)
+            .setSmallIcon(smallIcon)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setAutoCancel(true)
+            .setContentIntent(openApp(url, code))
+            .addAction(0, "Scan its code", openApp("$url${sep}scan=1", code + 1))
+            .addAction(0, "Wasn't me", openApp("$url${sep}signout=1", code + 2))
+            .build()
+        @Suppress("MissingPermission")
+        NotificationManagerCompat.from(context).notify("new_device_$deviceId", 0, n)
     }
 
     // ---- reminders --------------------------------------------------------------
@@ -128,7 +159,7 @@ class AndroidNotifier(private val context: Context, private val smallIcon: Int, 
      */
     internal fun post(n: ScheduledNotification, body: String, silent: Boolean) {
         if (!permissionGranted()) return
-        val channel = if (n.channel == ReminderChannel.Commute) CHANNEL_COMMUTE else CHANNEL_CLASSES
+        val channel = channelOf(n)
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(smallIcon)
             .setContentTitle(n.title)
@@ -155,7 +186,7 @@ class AndroidNotifier(private val context: Context, private val smallIcon: Int, 
 
     /** Whether [n]'s reminder is still in the shade (tapping it auto-cancels it, swiping dismisses it). */
     internal fun isShowing(n: ScheduledNotification): Boolean {
-        val channel = if (n.channel == ReminderChannel.Commute) CHANNEL_COMMUTE else CHANNEL_CLASSES
+        val channel = channelOf(n)
         return manager.activeNotifications.any { it.tag == channel && it.id == 0 }
     }
 
@@ -171,6 +202,14 @@ class AndroidNotifier(private val context: Context, private val smallIcon: Int, 
         const val CHANNEL = "vectra"
         const val CHANNEL_CLASSES = "class_reminders"
         const val CHANNEL_COMMUTE = "commute"
+        const val CHANNEL_DEADLINES = "moodle_deadlines"
+        const val CHANNEL_SIGN_INS = "new_sign_ins"
+
+        private fun channelOf(n: ScheduledNotification) = when (n.channel) {
+            ReminderChannel.Commute -> CHANNEL_COMMUTE
+            ReminderChannel.Deadlines -> CHANNEL_DEADLINES
+            ReminderChannel.Classes -> CHANNEL_CLASSES
+        }
         const val EXTRA_URL = "vectra.url"
         internal const val EXTRA_PAYLOAD = "vectra.reminder"
         private const val KEY_IDS = "scheduled_ids"

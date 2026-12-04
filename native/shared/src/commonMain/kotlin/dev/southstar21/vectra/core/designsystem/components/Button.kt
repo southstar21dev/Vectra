@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -44,6 +46,12 @@ enum class ButtonVariant { Default, Primary, Emerald, Success, Blue, Gray, Destr
 
 enum class ButtonSize { Default, Sm, Lg, Icon }
 
+/**
+ * The buttons' corner shape. A row of buttons at the bottom of a floating sheet sets one that
+ * follows the sheet's own corners (FlowActions).
+ */
+internal val LocalButtonShape = staticCompositionLocalOf<Shape> { Radius.Control }
+
 @Composable
 fun VButton(
     onClick: () -> Unit,
@@ -56,7 +64,7 @@ fun VButton(
 ) {
     val colors = Vectra.colors
     val interaction = remember { MutableInteractionSource() }
-    val shape = Radius.Control
+    val shape = LocalButtonShape.current
     val pill = when (variant) {
         ButtonVariant.Default, ButtonVariant.Primary -> PillTone.Accent
         ButtonVariant.Emerald, ButtonVariant.Success -> PillTone.Emerald

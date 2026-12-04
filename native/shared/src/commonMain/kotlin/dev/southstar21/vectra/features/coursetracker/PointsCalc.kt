@@ -21,9 +21,21 @@ internal data class PointsSummary(
     val currentPercentage: Double,
     /** Share of the COURSE earned so far — the number the grade is estimated from. */
     val overallPercentage: Double,
+    /** The grade the course total gives so far, counting work still to come as zero. */
     val estimatedGrade: Int,
     val hasFailedMustPass: Boolean,
     val failedMustPassItems: List<AssessmentItem>,
+    /** How well the graded work went: by weight in a weighted course, by points otherwise. */
+    val gradedPercentage: Double = currentPercentage,
+    /** How much of the course is graded, in percent (by weight, or points of the course total). */
+    val gradedShare: Double = 0.0,
+    /**
+     * The grade the student is on track for: the graded work's rate on the scale (a failed
+     * must-pass item is a 1). Before anything is graded, the course total's grade.
+     */
+    val trackGrade: Int = estimatedGrade,
+    /** Retakes and other parts that replace others, and where each stands; null without any. */
+    val replacements: ReplacementOutcome? = null,
 )
 
 /** Far below anything a percentage is shown with, far above double rounding error. */
@@ -45,7 +57,14 @@ internal fun calculatePointsSummary(
     useWeightedCategories: Boolean = false,
     gradingScale: List<GradingScaleTier>? = null,
     totalPoints: Double? = null,
+    components: List<GradeComponent> = emptyList(),
+    assign: ((AssessmentItem) -> GradeComponent?)? = null,
 ): PointsSummary {
+    // Mock exams and anything the student left out never reach the grade.
+    if (assessments.any { !it.countsToward(components) }) {
+        return calculatePointsSummary(assessments.filter { it.countsToward(components) }, useWeightedCategories, gradingScale, totalPoints, components, assign)
+    }
+    if (components.any { it.replaces.isNotEmpty() }) return summaryWithRetakes(assessments, useWeightedCategories, gradingScale, totalPoints, components)
     val scale = gradingScale ?: DefaultGradingScale
     val courseTotal = if (totalPoints != null && totalPoints > 0) totalPoints else DefaultCourseTotalPoints
     var totalEarned = 0.0
@@ -77,10 +96,56 @@ internal fun calculatePointsSummary(
             .sumOf { it.earnedPoints * it.weightPercent!! / it.maxPoints }
     } else if (courseTotal > 0) totalEarned * 100 / courseTotal else 0.0
     val hasFailed = failed.isNotEmpty()
-    return PointsSummary(
+    // Weighted: the graded items' weights are the share graded, their weighted scores the rate.
+    // Graded items without a weight count by points when none has one.
+    val gradedWeighted = assessments.filter { it.isScored && it.maxPoints > 0 && it.weightPercent != null }
+    val gradedWeight = gradedWeighted.sumOf { it.weightPercent!! }
+    val (rate, share) = if (useWeightedCategories && gradedWeight > 0) {
+        gradedWeighted.sumOf { it.earnedPoints * it.weightPercent!! / it.maxPoints } * 100 / gradedWeight to gradedWeight
+    } else {
+        currentPercentage to if (useWeightedCategories) 0.0 else scoredMax * 100 / courseTotal
+    }
+    val secured = if (hasFailed) 1 else estimateGrade(overall, scale)
+    val onTrack = when {
+        hasFailed -> 1
+        scoredMax > 0 -> estimateGrade(rate, scale)
+        else -> secured
+    }
+    val summary = PointsSummary(
         totalEarned, totalMax, scoredMax, scoredEarned, remainingMax, currentPercentage, overall,
-        if (hasFailed) 1 else estimateGrade(overall, scale),
-        hasFailed, failed,
+        secured, hasFailed, failed,
+        gradedPercentage = rate,
+        gradedShare = share.coerceIn(0.0, 100.0),
+        trackGrade = onTrack,
+    )
+    // The syllabus's components, when the student confirmed them, decide the weights; in a course
+    // graded by points they only add their minimums ("the midterms together at least 50%").
+    val owner = assign ?: { item: AssessmentItem -> componentFor(item, components) }
+    return when {
+        components.any { it.weightPercent != null } -> componentSummary(assessments, components, scale, summary, owner)
+        components.any { it.isMustPass == true } -> componentMinimums(assessments, components, summary, owner)
+        else -> summary
+    }
+}
+
+/**
+ * Retakes settled first (GradeReplacements.kt), then the grade worked out from what stands, with
+ * no replacements left, and capped where a retake caps it.
+ */
+private fun summaryWithRetakes(
+    assessments: List<AssessmentItem>,
+    useWeightedCategories: Boolean,
+    gradingScale: List<GradingScaleTier>?,
+    totalPoints: Double?,
+    components: List<GradeComponent>,
+): PointsSummary {
+    val resolved = resolveReplacements(assessments, components)
+    val summary = calculatePointsSummary(resolved.assessments, useWeightedCategories, gradingScale, totalPoints, resolved.components, resolved.assign)
+    val cap = resolved.outcome.gradeCap ?: return summary.copy(replacements = resolved.outcome)
+    return summary.copy(
+        estimatedGrade = minOf(summary.estimatedGrade, cap),
+        trackGrade = minOf(summary.trackGrade, cap),
+        replacements = resolved.outcome,
     )
 }
 

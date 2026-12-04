@@ -36,6 +36,7 @@ import dev.southstar21.vectra.core.designsystem.components.SelectOption
 import dev.southstar21.vectra.core.designsystem.components.SheetInputHeight
 import dev.southstar21.vectra.core.designsystem.components.SwitchRow
 import dev.southstar21.vectra.core.designsystem.components.VInput
+import dev.southstar21.vectra.core.designsystem.components.VSelect
 import dev.southstar21.vectra.core.designsystem.components.VText
 import dev.southstar21.vectra.core.designsystem.components.VToggle
 import dev.southstar21.vectra.core.designsystem.theme.TypeScale
@@ -97,11 +98,15 @@ internal fun AddAssessmentDialog(
     existingWeightTotal: Double,
     online: Boolean,
     toast: UndoToastState,
+    /** The syllabus's parts, which say whether a mock exam counts. */
+    components: List<GradeComponent> = emptyList(),
+    /** For a new item: the part it is logged in (tapped in Graded parts), its name filled in from it. */
+    preset: GradeComponent? = null,
 ) {
     val generation = rememberOpenGeneration(open)
     TrackerSheetDialog(open, onDismiss, if (item != null) "Edit assessment" else "Add assessment", onExited) {
         key(generation, item?.id) {
-            AssessmentForm(onDismiss, item, onSave, onDelete, useWeightedCategories, courseName, projectedPercentage, estimatedGrade, gradingScale, existingWeightTotal, online, toast)
+            AssessmentForm(onDismiss, item, onSave, onDelete, useWeightedCategories, courseName, projectedPercentage, estimatedGrade, gradingScale, existingWeightTotal, online, toast, components, preset)
         }
     }
 }
@@ -164,14 +169,19 @@ private fun ColumnScope.AssessmentForm(
     existingWeightTotal: Double,
     online: Boolean,
     toaster: UndoToastState,
+    components: List<GradeComponent>,
+    preset: GradeComponent?,
 ) {
     val c = Vectra.colors
     val editing = item != null
-    var name by remember { mutableStateOf(item?.name.orEmpty()) }
+    val fromPart = preset?.takeIf { item == null }
+    var name by remember { mutableStateOf(item?.name ?: fromPart?.name.orEmpty()) }
+    // The part chosen by hand; null: the one its name fits.
+    var part by remember { mutableStateOf(item?.part ?: fromPart?.name) }
     var date by remember { mutableStateOf(item?.date.orEmpty()) }
     var mode by remember { mutableStateOf(ScoreMode.Points) }
     var earned by remember { mutableStateOf(draftNumber(item?.earnedPoints, "0")) }
-    var maxPoints by remember { mutableStateOf(draftNumber(item?.maxPoints, "20")) }
+    var maxPoints by remember { mutableStateOf(draftNumber(item?.maxPoints ?: fromPart?.maxPoints, "20")) }
     var percentage by remember { mutableStateOf("85") }
     var weight by remember { mutableStateOf(draftNumber(item?.weightPercent, "")) }
     var mustPass by remember { mutableStateOf(item?.isMustPass ?: false) }
@@ -179,6 +189,12 @@ private fun ColumnScope.AssessmentForm(
     var minPassPercent by remember { mutableStateOf("50") }
     var completed by remember { mutableStateOf(item?.isScored ?: true) }
     var notes by remember { mutableStateOf(item?.notes.orEmpty()) }
+    // Until the switch is touched, it follows the name: "Mock exam" starts off, "Midterm" on.
+    var countsSet by remember { mutableStateOf(item?.counts) }
+    val counts = countsSet ?: countsByDefault(name, components, part)
+    val probe = AssessmentItem("probe", name.trim(), 0.0, 0.0, part = part)
+    val chosen = chosenPart(probe, components)
+    val byName = componentFor(probe.copy(part = null), components)
     var nameError by remember { mutableStateOf<String?>(null) }
     var maxError by remember { mutableStateOf<String?>(null) }
 
@@ -257,6 +273,9 @@ private fun ColumnScope.AssessmentForm(
                 isCompleted = completed,
                 date = date.nonEmpty(),
                 notes = notes.trim().nonEmpty(),
+                counts = storedCounts(trimmed, counts, components, part),
+                // Only a part the syllabus has; a renamed or dropped one falls back to the name.
+                part = chosen?.name,
             ),
         )
         toaster.success(
@@ -318,14 +337,15 @@ private fun ColumnScope.AssessmentForm(
       Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SectionTitle("Assessment")
-            FormGroup(rows = listOf(
-                {
+            FormGroup(rows = buildList {
+                add {
                     FormField("Name", error = nameError) {
                         VInput(name, { name = it; if (nameError != null) nameError = null }, placeholder = "Midterm 1, ZH 2, homework…", height = SheetInputHeight, textSize = TypeScale.BodyLarge)
                     }
-                },
-                { FormField("Date", hint = "Optional. Shown next to the name in the list.") { DateField(date, { date = it }, title = "Date", onClear = { date = "" }) } },
-            ))
+                }
+                add { FormField("Date", hint = "Optional. Shown next to the name in the list.") { DateField(date, { date = it }, title = "Date", onClear = { date = "" }) } }
+                if (components.isNotEmpty()) add { PartField(chosen, byName, components) { part = it } }
+            })
         }
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SectionTitle("Score")
@@ -365,7 +385,8 @@ private fun ColumnScope.AssessmentForm(
                 },
             ))
         }
-        if (useWeightedCategories) {
+        // A part's share is the syllabus's: an item in one needs no weight of its own.
+        if (useWeightedCategories && (chosen ?: byName)?.weightPercent == null) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionTitle("Weight")
                 FormGroup(rows = listOf({
@@ -392,6 +413,14 @@ private fun ColumnScope.AssessmentForm(
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SectionTitle("Rules")
             FormGroup(rows = buildList {
+                add {
+                    SwitchRow(
+                        "Counts toward the grade",
+                        description = if (isPracticeName(name)) "Mock and practice exams don't, unless your syllabus says so." else "Off for practice that isn't graded.",
+                    ) {
+                        VToggle(counts, { countsSet = it }, label = "Counts toward the grade")
+                    }
+                }
                 add {
                     SwitchRow("Must pass", description = "A minimum score here is needed to pass the course.") {
                         VToggle(mustPass, { mustPass = it }, label = "Must pass")
@@ -435,5 +464,24 @@ private fun ColumnScope.AssessmentForm(
     }
     BottomBar {
         VButton(if (editing) "Save changes" else "Add assessment", ::submit, Modifier.fillMaxWidth(), size = ButtonSize.Lg)
+    }
+}
+
+/** Which graded part an item counts in: the one its name fits, or one picked by hand. */
+@Composable
+private fun PartField(chosen: GradeComponent?, byName: GradeComponent?, components: List<GradeComponent>, onPick: (String?) -> Unit) {
+    val auto = SelectOption<String?>(
+        null,
+        byName?.let { "${it.name}, by its name" } ?: "None, not in a graded part",
+        subtitle = if (byName != null) "Follows the name if you change it" else "No part's name fits this one",
+    )
+    val options = listOf(auto) + components.map { p ->
+        SelectOption<String?>(p.name, p.name, trailingText = p.weightPercent?.let { "${formatNumber(it)}%" } ?: p.maxPoints?.let { "${formatNumber(it)} pts" })
+    }
+    FormField(
+        "Graded part",
+        hint = "For a part your teacher grades but doesn't post on Moodle, or one its name doesn't match.",
+    ) {
+        VSelect(chosen?.name, options, onPick, Modifier.fillMaxWidth(), title = "Counts in")
     }
 }

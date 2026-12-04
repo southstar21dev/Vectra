@@ -3,6 +3,7 @@ package dev.southstar21.vectra.features.coursetracker
 import dev.southstar21.vectra.core.time.nowInBudapest
 import dev.southstar21.vectra.features.schedule.TrackerCourses
 import dev.southstar21.vectra.features.schedule.getBaseCourseCode
+import dev.southstar21.vectra.features.schedule.isGroupOnlyCode
 import dev.southstar21.vectra.features.schedule.normalizeTime
 import kotlin.time.Instant
 
@@ -69,29 +70,103 @@ private val DateLike = Regex("^\\d{4}-\\d{2}-\\d{2}$")
 
 private fun isDateLike(value: String) = DateLike.matches(value)
 
-/** A tracker under a legacy key for the same course+semester; never from another semester. */
-private fun findLegacyTracker(trackers: Map<String, CourseTracker>, canonicalKey: String, identity: CourseIdentity): Pair<String, CourseTracker>? {
+/**
+ * Trackers under other keys for the same course and semester (never another semester), by code or
+ * title. When several fit, only those matching by code or whose code can't tell a course apart
+ * either (a lecture and a seminar that once had a tracker each) are combined, so two real courses
+ * that share a title never are; with none of those, the first fit is adopted alone, as before.
+ */
+private fun findLegacyTrackers(trackers: Map<String, CourseTracker>, canonicalKey: String, identity: CourseIdentity): List<Pair<String, CourseTracker>> {
     val semester = splitCourseKey(canonicalKey).second
-    val baseCode = getBaseCourseCode(identity.courseCode)
-    val baseTitle = TrackerCourses.baseTitle(identity.courseName)
-    if (baseCode.isEmpty() && baseTitle.isEmpty()) return null
-    for ((key, tracker) in trackers) {
-        if (key == canonicalKey) continue
+    val like = SameCourse(identity)
+    if (like.baseCode.isEmpty() && like.baseTitle.isEmpty()) return emptyList()
+    val fits = trackers.entries.filter { (key, t) ->
         val storedSem = splitCourseKey(key).second
-        if (storedSem.isNotEmpty() && storedSem != semester) continue
-        val codeMatch = baseCode.length >= 4 && tracker.courseCode.isNotEmpty() && getBaseCourseCode(tracker.courseCode) == baseCode
-        val titleMatch = baseTitle.length >= 3 && tracker.courseName.isNotEmpty() && TrackerCourses.baseTitle(tracker.courseName) == baseTitle
-        if (codeMatch || titleMatch) return key to tracker
-    }
-    return null
+        key != canonicalKey && (storedSem.isEmpty() || storedSem == semester) && (like.byCode(t) || like.byTitle(t))
+    }.map { it.key to it.value }
+    if (fits.size <= 1) return fits
+    return fits.filter { (_, t) -> like.byCode(t) || isGroupOnlyCode(t.courseCode) }.ifEmpty { fits.take(1) }
 }
 
-internal data class TrackerLookup(val key: String, val tracker: CourseTracker?, val legacyKey: String? = null)
+/**
+ * For a course keyed by its title (its code names only a group): trackers of it left under old
+ * group-code keys that no current course uses, such as one an older build uploaded again after
+ * they were combined. Only trackers whose own code names a group, in the same semester.
+ */
+internal fun findStrayTrackers(
+    trackers: Map<String, CourseTracker>,
+    canonicalKey: String,
+    identity: CourseIdentity,
+    liveKeys: Set<String>,
+): List<Pair<String, CourseTracker>> {
+    if (!isGroupOnlyCode(identity.courseCode)) return emptyList()
+    val semester = splitCourseKey(canonicalKey).second
+    val like = SameCourse(identity)
+    return trackers.entries.filter { (key, t) ->
+        key != canonicalKey && key !in liveKeys && splitCourseKey(key).second == semester &&
+            t.courseCode.isNotEmpty() && isGroupOnlyCode(t.courseCode) && like.byTitle(t)
+    }.map { it.key to it.value }
+}
 
-/** Canonical key, else adopt a legacy tracker, else a fresh one under the canonical key. */
+/** Whether a stored tracker is [identity]'s course, by base code or by base title. */
+private class SameCourse(identity: CourseIdentity) {
+    val baseCode = getBaseCourseCode(identity.courseCode)
+    val baseTitle = TrackerCourses.baseTitle(identity.courseName)
+    fun byCode(t: CourseTracker) = baseCode.length >= 4 && t.courseCode.isNotEmpty() && getBaseCourseCode(t.courseCode) == baseCode
+    fun byTitle(t: CourseTracker) = baseTitle.length >= 3 && t.courseName.isNotEmpty() && TrackerCourses.baseTitle(t.courseName) == baseTitle
+}
+
+/**
+ * One course's trackers combined into one, losing nothing the student entered: every attendance
+ * mark (the one changed last where both have the slot), every points item, deleted slots that
+ * nobody marked, and the limits and scale of the copy the student confirmed (else the newest).
+ */
+internal fun combineTrackers(trackers: List<CourseTracker>): CourseTracker {
+    val sorted = trackers.sortedByDescending(::updatedAtMs)
+    return sorted.drop(1).fold(sorted.first()) { acc, older -> absorb(acc, older) }
+}
+
+private fun absorb(newer: CourseTracker, older: CourseTracker): CourseTracker {
+    // A mark in one copy beats a deletion of that slot in the other: merge marks first, then apply
+    // the deletions nobody marked.
+    val marks = mergeAttendanceMarks(newer.copy(attendance = newer.attendance.copy(removedSessionKeys = emptyList())), older)
+    fun isWork(it: AttendanceSession) = it.isCustom == true || it.status != AttendanceStatus.Unmarked
+    val keptSlots = marks.attendance.sessions.filter(::isWork).map { sessionSlotKey(it) }.toSet()
+    val removed = (newer.attendance.removedSessionKeys + older.attendance.removedSessionKeys).distinct().filter { it !in keptSlots }.toSet()
+    val sessions = marks.attendance.sessions.filter { isWork(it) || sessionSlotKey(it) !in removed }
+    val rules = if (!newer.settingsConfirmed && older.settingsConfirmed) older else newer
+    val assessmentIds = newer.points.assessments.map { it.id }.toSet()
+    return marks.copy(
+        instructor = newer.instructor.nonEmpty() ?: older.instructor.nonEmpty(),
+        location = newer.location.nonEmpty() ?: older.location.nonEmpty(),
+        color = newer.color.nonEmpty() ?: older.color.nonEmpty(),
+        settingsConfirmed = newer.settingsConfirmed || older.settingsConfirmed,
+        attendance = marks.attendance.copy(
+            maxAbsencesAllowed = rules.attendance.maxAbsencesAllowed,
+            minAttendancePercent = rules.attendance.minAttendancePercent,
+            sessions = sessions,
+            removedSessionKeys = removed.toList(),
+        ),
+        points = rules.points.copy(
+            assessments = newer.points.assessments + older.points.assessments.filter { it.id !in assessmentIds },
+            dismissedMoodleItems = (newer.points.dismissedMoodleItems + older.points.dismissedMoodleItems).distinct(),
+        ),
+    )
+}
+
+/** [tracker] at [key]; [legacyKeys] are the keys it was combined from, removed when it is stored. */
+internal data class TrackerLookup(val key: String, val tracker: CourseTracker?, val legacyKeys: List<String> = emptyList())
+
+private fun adoptLegacy(trackers: Map<String, CourseTracker>, canonicalKey: String, identity: CourseIdentity): TrackerLookup? {
+    val legacy = findLegacyTrackers(trackers, canonicalKey, identity)
+    if (legacy.isEmpty()) return null
+    return TrackerLookup(canonicalKey, combineTrackers(legacy.map { it.second }), legacy.map { it.first })
+}
+
+/** Canonical key, else adopt (and combine) legacy trackers, else a fresh one under the canonical key. */
 internal fun getOrCreateTrackerFromStore(trackers: Map<String, CourseTracker>, canonicalKey: String, identity: CourseIdentity): TrackerLookup {
     trackers[canonicalKey]?.let { return TrackerLookup(canonicalKey, it) }
-    findLegacyTracker(trackers, canonicalKey, identity)?.let { return TrackerLookup(canonicalKey, it.second, it.first) }
+    adoptLegacy(trackers, canonicalKey, identity)?.let { return it }
     val created = createDefaultTracker(
         courseName = identity.courseName.nonEmpty() ?: canonicalKey,
         courseCode = identity.courseCode,
@@ -107,14 +182,14 @@ internal fun getOrCreateTrackerFromStore(trackers: Map<String, CourseTracker>, c
 internal fun findTrackerInStore(trackers: Map<String, CourseTracker>, canonicalKey: String, identity: CourseIdentity? = null): TrackerLookup {
     if (canonicalKey.isEmpty()) return TrackerLookup(canonicalKey, null)
     trackers[canonicalKey]?.let { return TrackerLookup(canonicalKey, it) }
-    if (identity != null) findLegacyTracker(trackers, canonicalKey, identity)?.let { return TrackerLookup(canonicalKey, it.second, it.first) }
+    if (identity != null) adoptLegacy(trackers, canonicalKey, identity)?.let { return it }
     return TrackerLookup(canonicalKey, null)
 }
 
-/** Places a tracker at its canonical key, dropping any legacy key it replaced. */
-internal fun commitTracker(trackers: Map<String, CourseTracker>, key: String, tracker: CourseTracker, legacyKey: String? = null): Map<String, CourseTracker> {
+/** Places a tracker at its canonical key, dropping the legacy keys it replaced. */
+internal fun commitTracker(trackers: Map<String, CourseTracker>, key: String, tracker: CourseTracker, legacyKeys: List<String> = emptyList()): Map<String, CourseTracker> {
     val next = LinkedHashMap(trackers)
-    if (legacyKey != null && legacyKey != key) next.remove(legacyKey)
+    for (legacy in legacyKeys) if (legacy != key) next.remove(legacy)
     next[key] = tracker
     return next
 }
@@ -186,7 +261,7 @@ internal fun applySetAttendanceStatus(
             data.trackers,
             canonicalKey,
             tracker.copy(attendance = tracker.attendance.copy(sessions = nextSessions, removedSessionKeys = removed), updatedAt = now),
-            found.legacyKey,
+            found.legacyKeys,
         ),
     )
 }
@@ -197,7 +272,7 @@ internal fun applySetAttendanceStatus(
  * no tracker is left alone. Machine-made changes pass `bumpUpdatedAt = false` so they never beat
  * another device's real edits.
  */
-private fun CourseTrackerData.withTracker(
+internal fun CourseTrackerData.withTracker(
     identity: CourseIdentity,
     now: String,
     create: Boolean = true,
@@ -208,7 +283,7 @@ private fun CourseTrackerData.withTracker(
     val found = if (create) getOrCreateTrackerFromStore(trackers, canonicalKey, identity) else findTrackerInStore(trackers, canonicalKey, identity)
     val tracker = found.tracker ?: return this
     val next = change(tracker).copy(courseKey = found.key, updatedAt = if (bumpUpdatedAt) now else tracker.updatedAt)
-    return copy(trackers = commitTracker(trackers, found.key, next, found.legacyKey))
+    return copy(trackers = commitTracker(trackers, found.key, next, found.legacyKeys))
 }
 
 /**
@@ -262,6 +337,20 @@ internal fun applyAssessments(
     now: String = nowIso(),
     mutate: (List<AssessmentItem>) -> List<AssessmentItem>,
 ): CourseTrackerData = data.withTracker(identity, now) { it.copy(points = it.points.copy(assessments = mutate(it.points.assessments))) }
+
+/** Deletes an assessment; a Moodle one is remembered, so the Moodle sync doesn't add it back. */
+internal fun applyRemoveAssessment(data: CourseTrackerData, identity: CourseIdentity, itemId: String, now: String = nowIso()) =
+    data.withTracker(identity, now, create = false) { t ->
+        val removed = t.points.assessments.firstOrNull { it.id == itemId }
+        val dismissed = removed?.moodleItemId?.let { (t.points.dismissedMoodleItems + it).distinct() } ?: t.points.dismissedMoodleItems
+        t.copy(points = t.points.copy(assessments = t.points.assessments.filter { it.id != itemId }, dismissedMoodleItems = dismissed))
+    }
+
+/** Adds an assessment; adding a Moodle one back (undo) lets the Moodle sync keep it again. */
+internal fun applyAddAssessment(data: CourseTrackerData, identity: CourseIdentity, item: AssessmentItem, now: String = nowIso()) =
+    data.withTracker(identity, now) { t ->
+        t.copy(points = t.points.copy(assessments = t.points.assessments + item, dismissedMoodleItems = t.points.dismissedMoodleItems - setOfNotNull(item.moodleItemId)))
+    }
 
 internal fun applyGradingScale(data: CourseTrackerData, identity: CourseIdentity, scale: List<GradingScaleTier>, now: String = nowIso()) =
     data.withTracker(identity, now) { it.copy(settingsConfirmed = true, points = it.points.copy(gradingScale = scale)) }

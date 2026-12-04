@@ -75,7 +75,7 @@ private fun SmallCard(
     onTap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val square = entry is DayEntry.Item && entry.occurrence.item.isTask
+    val square = (entry is DayEntry.Item && entry.occurrence.item.isTask) || entry is DayEntry.Deadline
     Row(
         modifier
             .fillMaxWidth()

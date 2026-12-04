@@ -72,6 +72,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
         NSLocationWhenInUseUsageDescription: Vectra uses your location to find nearby stops and departures and to show local weather.
+        NSCameraUsageDescription: Vectra uses the camera only to read the code on your new device when you link it.
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         # Background refresh keeps the week of class reminders and their departure times current.
@@ -101,6 +102,9 @@ targets:
         # Xcode expands the setting at signing: Debug gets its own group, so a debug and a release
         # install never share widget data.
         com.apple.security.application-groups: ["$(VECTRA_APP_GROUP)"]
+        # New sign-in pushes. Xcode builds use development; the App Store export (TestFlight)
+        # switches it to production when it re-signs.
+        aps-environment: development
     settings:
       base:
         PRODUCT_NAME: Vectra

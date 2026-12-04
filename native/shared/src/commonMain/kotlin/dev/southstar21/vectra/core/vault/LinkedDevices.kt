@@ -1,0 +1,196 @@
+package dev.southstar21.vectra.core.vault
+
+import dev.southstar21.vectra.core.auth.AuthRepository
+import dev.southstar21.vectra.core.auth.SessionListener
+import dev.southstar21.vectra.core.data.KeyValueStore
+import dev.southstar21.vectra.core.data.UserKeys
+import dev.southstar21.vectra.core.network.PocketBaseClient
+import dev.southstar21.vectra.core.network.PocketBaseException
+import dev.southstar21.vectra.core.network.pbString
+import dev.southstar21.vectra.core.network.string
+import dev.southstar21.vectra.core.platform.DeviceLinking
+import dev.southstar21.vectra.core.platform.NoPush
+import dev.southstar21.vectra.core.platform.PushRegistrar
+import io.ktor.http.HttpMethod
+import dev.southstar21.vectra.core.util.runSuspendCatching
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlin.time.Clock
+import kotlin.time.Instant
+
+/** One row of Settings, Linked devices. */
+internal data class LinkedDevice(
+    val id: String,
+    val name: String,
+    val platform: String,
+    val lastSeen: Instant?,
+    val created: Instant?,
+    val isThis: Boolean,
+    /** Signed in without the account's links yet: another device can hand them over. */
+    val needsLink: Boolean = false,
+)
+
+/**
+ * The account's devices. Each device adds itself once (its row id kept per user), refreshes its
+ * last-seen stamp at most daily, and finds out it was removed when its row is gone: it then
+ * signs out, which wipes the vault key and every link on it.
+ */
+internal class LinkedDevices(
+    private val pb: PocketBaseClient,
+    private val auth: AuthRepository,
+    private val kv: KeyValueStore,
+    private val platform: DeviceLinking,
+    private val push: PushRegistrar = NoPush,
+    private val nowMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+) : SessionListener {
+    private val records get() = pb.collection("devices")
+    private val _devices = MutableStateFlow<List<LinkedDevice>?>(null)
+    val devices: StateFlow<List<LinkedDevice>?> = _devices.asStateFlow()
+
+    /**
+     * Run when the app comes to the foreground while signed in and online. Signs out (and returns
+     * false) when this device was removed from another one.
+     */
+    suspend fun checkIn(): Boolean {
+        val uid = auth.currentProfile()?.id?.ifEmpty { null } ?: return true
+        val stored = kv.get(key(uid))?.let { parseStored(it) }
+        if (stored == null) {
+            register(uid)
+            // A list already on screen shows this device as soon as it is added.
+            if (_devices.value != null) runSuspendCatching { refresh() }
+            return true
+        }
+        if (nowMs() - stored.second < CheckMs) return true
+        try {
+            records.update(stored.first, JsonObject(mapOf("last_seen" to JsonPrimitive(Instant.fromEpochMilliseconds(nowMs()).toString()))))
+            kv.set(key(uid), "${stored.first}|${nowMs()}")
+        } catch (e: PocketBaseException) {
+            if (e.status != 404) return true
+            // Removed on another device: this one keeps nothing of the account.
+            auth.signOut()
+            return false
+        }
+        return true
+    }
+
+    private suspend fun register(uid: String) {
+        val record = records.create(
+            JsonObject(
+                mapOf(
+                    "user" to JsonPrimitive(uid),
+                    "name" to JsonPrimitive(platform.deviceName.take(80)),
+                    "platform" to JsonPrimitive(platform.devicePlatform),
+                    "last_seen" to JsonPrimitive(Instant.fromEpochMilliseconds(nowMs()).toString()),
+                ),
+            ),
+        )
+        record.string("id")?.let { kv.set(key(uid), "$it|${nowMs()}") }
+        // A new row starts without needs_link or a push address: the next sync writes both.
+        kv.set(needsKey(uid), "")
+        kv.set(pushKey(uid), "")
+    }
+
+    suspend fun refresh(): List<LinkedDevice> {
+        val uid = auth.currentProfile()?.id?.ifEmpty { null } ?: return emptyList()
+        val mine = kv.get(key(uid))?.let { parseStored(it) }?.first
+        val list = records.getFullList(filter = "user = ${pbString(uid)}", sort = "-last_seen").map { row ->
+            val id = row.string("id").orEmpty()
+            LinkedDevice(
+                id = id,
+                name = row.string("name").orEmpty(),
+                platform = row.string("platform").orEmpty(),
+                lastSeen = row.string("last_seen")?.let(::parseStamp),
+                created = row.string("created_at")?.let(::parseStamp),
+                isThis = id == mine,
+                needsLink = row["needs_link"]?.let { (it as? JsonPrimitive)?.booleanOrNull } == true,
+            )
+        }.sortedByDescending { it.isThis }
+        _devices.value = list
+        return list
+    }
+
+    /**
+     * Marks this device as waiting for its links (true) or as linked (false). The server tells the
+     * account's other devices when one starts waiting, so they can offer to hand the links over.
+     */
+    suspend fun setNeedsLink(needs: Boolean) {
+        val uid = auth.currentProfile()?.id?.ifEmpty { null } ?: return
+        val id = kv.get(key(uid))?.let { parseStored(it) }?.first ?: return
+        if (kv.get(needsKey(uid)) == needs.toString()) return
+        records.update(id, JsonObject(mapOf("needs_link" to JsonPrimitive(needs))))
+        kv.set(needsKey(uid), needs.toString())
+    }
+
+    /**
+     * Stores where this device gets its pushes on its row, when it changed since the last time
+     * (the server sends new sign-ins there). Builds without push send nothing.
+     */
+    suspend fun syncPush() {
+        if (!push.isConfigured) return
+        val uid = auth.currentProfile()?.id?.ifEmpty { null } ?: return
+        val id = kv.get(key(uid))?.let { parseStored(it) }?.first ?: return
+        val token = push.token() ?: return
+        val sent = "$id|${token.kind}|${token.topic.orEmpty()}|${token.token}"
+        if (kv.get(pushKey(uid)) == sent) return
+        pb.send(
+            "/api/vectra/devices/$id/push",
+            HttpMethod.Post,
+            buildJsonObject {
+                put("token", JsonPrimitive(token.token))
+                put("kind", JsonPrimitive(token.kind))
+                token.topic?.let { put("topic", JsonPrimitive(it)) }
+            },
+        )
+        kv.set(pushKey(uid), sent)
+    }
+
+    /** This device's row id, once it has registered. */
+    suspend fun thisDeviceId(): String? {
+        val uid = auth.currentProfile()?.id?.ifEmpty { null } ?: return null
+        return kv.get(key(uid))?.let { parseStored(it) }?.first
+    }
+
+    /** Removes another device: it signs out the next time it opens. */
+    suspend fun remove(id: String) {
+        records.delete(id)
+        _devices.value = _devices.value?.filterNot { it.id == id }
+    }
+
+    /** An explicit sign-out takes this device off the list; signing in again adds it back. */
+    override suspend fun beforeSignOut() {
+        val uid = auth.currentProfile()?.id?.ifEmpty { null } ?: return
+        val id = kv.get(key(uid))?.let { parseStored(it) }?.first ?: return
+        runSuspendCatching { records.delete(id) }
+    }
+
+    override suspend fun onSessionCleared() {
+        _devices.value = null
+    }
+
+    private companion object {
+        /** How often a device confirms it is still linked (and stamps last seen). */
+        const val CheckMs = 60L * 60 * 1000
+    }
+}
+
+/** Where this device's row id and last check-in are kept, per account. */
+private fun key(uid: String) = "${UserKeys.DEVICE_ID}_$uid"
+
+/** The needs_link value last written for this device. */
+private fun needsKey(uid: String) = "${UserKeys.DEVICE_ID}_needs_$uid"
+
+/** The push address last sent for this device. */
+private fun pushKey(uid: String) = "${UserKeys.DEVICE_ID}_push_$uid"
+
+private fun parseStored(value: String): Pair<String, Long>? {
+    val id = value.substringBefore('|').ifBlank { return null }
+    return id to (value.substringAfter('|', "0").toLongOrNull() ?: 0L)
+}
+
+private fun parseStamp(stamp: String): Instant? =
+    runCatching { Instant.parse(stamp) }.getOrNull() ?: runCatching { Instant.parse(stamp.replace(' ', 'T')) }.getOrNull()

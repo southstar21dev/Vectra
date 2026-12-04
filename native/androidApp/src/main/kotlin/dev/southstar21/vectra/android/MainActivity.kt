@@ -21,6 +21,7 @@ class MainActivity : ComponentActivity() {
         lockPortraitOnPhones()
         val app = application as VectraApplication
         app.passkeys.attach(this)
+        app.linking.attach(this)
         val graph = app.graph
         val appearance = graph.appearanceRepository
         splash.setKeepOnScreenCondition { !appearance.loaded.value }

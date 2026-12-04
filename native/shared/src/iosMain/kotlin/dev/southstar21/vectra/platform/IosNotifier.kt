@@ -13,6 +13,10 @@ import platform.UserNotifications.UNAuthorizationStatusEphemeral
 import platform.UserNotifications.UNAuthorizationStatusProvisional
 import platform.UserNotifications.UNMutableNotificationContent
 import platform.UserNotifications.UNNotification
+import platform.UserNotifications.UNNotificationAction
+import platform.UserNotifications.UNNotificationActionOptionForeground
+import platform.UserNotifications.UNNotificationCategory
+import platform.UserNotifications.UNNotificationCategoryOptionNone
 import platform.UserNotifications.UNNotificationPresentationOptionBanner
 import platform.UserNotifications.UNNotificationPresentationOptionList
 import platform.UserNotifications.UNNotificationPresentationOptionSound
@@ -106,8 +110,35 @@ class IosNotifier : Notifier {
  * launch finishes so a tap that cold-starts the app still reaches it.
  */
 internal fun installNotificationTaps() {
-    UNUserNotificationCenter.currentNotificationCenter().delegate = notificationTaps
+    val center = UNUserNotificationCenter.currentNotificationCenter()
+    center.delegate = notificationTaps
+    // The new sign-in push (category NEW_DEVICE): scan the new device's code, or sign it out.
+    center.setNotificationCategories(
+        setOf(
+            UNNotificationCategory.categoryWithIdentifier(
+                NewDeviceCategory,
+                actions = listOf(
+                    UNNotificationAction.actionWithIdentifier(ScanAction, "Scan its code", UNNotificationActionOptionForeground),
+                    UNNotificationAction.actionWithIdentifier(NotMeAction, "Wasn't me", UNNotificationActionOptionForeground),
+                ),
+                intentIdentifiers = emptyList<Any>(),
+                options = UNNotificationCategoryOptionNone,
+            ),
+        ),
+    )
 }
+
+private const val NewDeviceCategory = "NEW_DEVICE"
+private const val ScanAction = "SCAN"
+private const val NotMeAction = "NOT_ME"
+
+/** Where a notification leads: local ones carry [IosNotifier.URL_KEY], pushes from the server `url`. */
+private fun urlOf(n: UNNotification): String? {
+    val info = n.request.content.userInfo
+    return (info[IosNotifier.URL_KEY] as? String) ?: (info["url"] as? String)?.takeIf { it.startsWith("/") }
+}
+
+private fun withQuery(url: String, param: String) = url + (if ('?' in url) "&" else "?") + param
 
 // The center holds its delegate weakly; this keeps it. (Kotlin objects can't subclass NSObject.)
 private val notificationTaps by lazy { NotificationTaps() }
@@ -118,6 +149,12 @@ private class NotificationTaps : NSObject(), UNUserNotificationCenterDelegatePro
         willPresentNotification: UNNotification,
         withCompletionHandler: (UNNotificationPresentationOptions) -> Unit,
     ) {
+        // A new sign-in while the app is open: the sheet instead of a banner.
+        if (willPresentNotification.request.content.categoryIdentifier == NewDeviceCategory) {
+            urlOf(willPresentNotification)?.let { DeepLinks.pending.value = it }
+            withCompletionHandler(0u)
+            return
+        }
         withCompletionHandler(UNNotificationPresentationOptionBanner or UNNotificationPresentationOptionList or UNNotificationPresentationOptionSound)
     }
 
@@ -126,8 +163,13 @@ private class NotificationTaps : NSObject(), UNUserNotificationCenterDelegatePro
         didReceiveNotificationResponse: UNNotificationResponse,
         withCompletionHandler: () -> Unit,
     ) {
-        (didReceiveNotificationResponse.notification.request.content.userInfo[IosNotifier.URL_KEY] as? String)
-            ?.let { DeepLinks.pending.value = it }
+        urlOf(didReceiveNotificationResponse.notification)?.let { url ->
+            DeepLinks.pending.value = when (didReceiveNotificationResponse.actionIdentifier) {
+                ScanAction -> withQuery(url, "scan=1")
+                NotMeAction -> withQuery(url, "signout=1")
+                else -> url
+            }
+        }
         withCompletionHandler()
     }
 }

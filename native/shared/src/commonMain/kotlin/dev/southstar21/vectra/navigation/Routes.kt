@@ -50,6 +50,24 @@ internal sealed interface Screen : NavKey {
     @Serializable data object NeptunImport : Screen
 }
 
+/** A linking sheet (floating, over whatever is showing). */
+internal sealed interface LinkSheet {
+    /** Link (or re-link) Moodle; [courses] opens straight at the course list. */
+    data class Moodle(val courses: Boolean = false) : LinkSheet
+
+    /** On a device that is not linked yet: how to bring the links over, the code, or starting over. */
+    data object BringLinks : LinkSheet
+
+    /** Link a new device from this one: the camera first, then what it gets. */
+    data object LinkDevice : LinkSheet
+
+    /**
+     * Another device ([deviceId]) signed in to the account and waits for its links. [scan] goes
+     * straight to the camera (the notification's "Scan its code").
+     */
+    data class NewDevice(val deviceId: String, val scan: Boolean = false, val signOut: Boolean = false) : LinkSheet
+}
+
 /** On a wide window this screen opens as a centred card over the tabs; maps keep the whole window. */
 internal val Screen.opensAsCard: Boolean
     get() = when (this) {
@@ -146,6 +164,16 @@ internal class AppNavigator(start: Route = Route.Dashboard, screens: List<Screen
     fun closeCourseHub() {
         courseHub = null
     }
+
+    private var shownLinkSheet by mutableStateOf<LinkSheet?>(null)
+
+    /** The linking sheet open over everything; null when closed. Opening one closes the live tracker. */
+    var linkSheet: LinkSheet?
+        get() = shownLinkSheet
+        set(value) {
+            if (value != null) liveTracker = null
+            shownLinkSheet = value
+        }
 
     /** Bumped when the current tab is selected again: its page scrolls back to the top. */
     var reselections by mutableIntStateOf(0)

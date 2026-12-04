@@ -104,6 +104,9 @@ kotlin {
             implementation(libs.kyant.shapes)
             implementation(libs.maplibre.compose)
             implementation(libs.kotlinx.io.core)
+            implementation(libs.cryptography.core)
+            implementation(libs.cryptography.provider.optimal)
+            implementation(libs.qrose)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
@@ -116,6 +119,7 @@ kotlin {
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.credentials)
             implementation(libs.androidx.credentials.play.services)
+            implementation(libs.play.services.code.scanner)
             runtimeOnly(libs.maplibre.compose.runtime.opengl.android)
         }
         iosMain.dependencies {

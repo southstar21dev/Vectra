@@ -1,5 +1,6 @@
 package dev.southstar21.vectra.features.reminders
 
+import dev.southstar21.vectra.core.vault.testLinks
 import dev.southstar21.vectra.SafeList
 import dev.southstar21.vectra.core.auth.AuthRepository
 import dev.southstar21.vectra.core.data.KeyValueStore
@@ -107,7 +108,7 @@ private class Harness {
     private val connectivity = object : Connectivity { override val online = MutableStateFlow(true) }
     val auth = AuthRepository(pb, store, kv, scope, lazyOf(emptyList()))
     private val crypto = CryptoClient(pb, scope)
-    val schedule = ScheduleRepository(pb, crypto, kv, connectivity, auth, http, scope, NeptunSyncListener { })
+    val schedule = ScheduleRepository(pb, crypto, kv, connectivity, auth, http, scope, NeptunSyncListener { }, testLinks(pb, auth, kv, scope))
     private val courseTracker = CourseTrackerRepository(FakeCloud(), PassThroughCipher, kv, scope, auth.currentUserId, isOnline = { true })
     private val transit = TransitRepository(
         pb, crypto, kv, auth, connectivity, RealFutarSource(FutarApi(pb), scope), http, "https://web.test/", CatalogDiskCache(Path("vectra-reminder-test-unused")), scope,

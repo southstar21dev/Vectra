@@ -47,6 +47,20 @@ internal fun FormGroup(modifier: Modifier = Modifier, rows: List<@Composable () 
     }
 }
 
+/**
+ * Rows straight on a sheet's surface, hairlines between them: [FormGroup] without its card, for
+ * groups that already sit inside a sheet (nothing card-like inside a card or sheet).
+ */
+@Composable
+internal fun FlatGroup(rows: List<@Composable () -> Unit>, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth()) {
+        rows.forEachIndexed { i, row ->
+            if (i > 0) HairlineDivider()
+            row()
+        }
+    }
+}
+
 /** A stacked label + control row inside a FormGroup. */
 @Composable
 internal fun FormField(

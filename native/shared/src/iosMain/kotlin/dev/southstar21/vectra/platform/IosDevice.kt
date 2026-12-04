@@ -147,4 +147,8 @@ class IosLauncher : Launcher {
     }
 
     override fun openAppSettings() = openUrl(UIApplicationOpenSettingsURLString)
+
+    override fun fileCacheDir(): String? = iosFileCacheDir()
+
+    override fun openFile(path: String, mimeType: String): Boolean = iosOpenFile(path)
 }

@@ -104,6 +104,47 @@ internal data class AssessmentItem(
     @EncodeDefault(EncodeDefault.Mode.NEVER) val isCompleted: Boolean? = null,
     val date: String? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val notes: String? = null,
+    /**
+     * Whether it counts toward the grade, as the student said; null: it does, unless it is a mock
+     * or practice exam the syllabus doesn't grade (PracticeItems.kt).
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val counts: Boolean? = null,
+    /**
+     * The syllabus part the student put it in, by the part's name; null: it goes where its own
+     * name fits (GradeComponents.kt). For a part the teacher grades but never posts on Moodle.
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val part: String? = null,
+)
+
+/**
+ * A graded part of the course as the syllabus describes it ("Midterm, 30%", "Quizzes, 20% in
+ * total"). Its items are pooled by points and the pool counts for [weightPercent] of the grade.
+ * Items belong to it by name ([keywords]); see GradeComponents.kt.
+ */
+@Serializable
+internal data class GradeComponent(
+    val id: String,
+    val name: String,
+    /** exam, quiz, homework, project, presentation, participation or other. */
+    val kind: String = "other",
+    val weightPercent: Double? = null,
+    /** What it is worth in a course graded by points, as the syllabus says. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val maxPoints: Double? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val isMustPass: Boolean? = null,
+    /** The least the component needs, in percent of its own points, when it is must-pass. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val minPassPercent: Double? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val keywords: List<String> = emptyList(),
+    /**
+     * Ids of the parts this one stands in for instead of adding to them (a retake, a make-up or a
+     * comprehensive exam); empty for an ordinary part. See GradeReplacements.kt.
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val replaces: List<String> = emptyList(),
+    /** When it counts instead of them: [ReplaceRule.IfFailed], [ReplaceRule.IfBetter] or [ReplaceRule.Always]. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val replaceRule: String? = null,
+    /** The best course grade once it counts, when the syllabus caps it. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val maxGrade: Int? = null,
+    /** The most its result counts for, in percent of its own points, when the syllabus caps it. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val maxPercent: Double? = null,
 )
 
 @Serializable
@@ -122,6 +163,10 @@ internal data class TrackerPoints(
     val assessments: List<AssessmentItem>,
     /** The course's total points (default 100) — the Points Earned denominator. */
     val totalPoints: Double = DefaultCourseTotalPoints,
+    /** Moodle grade items the student deleted here, so the Moodle sync doesn't add them back. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val dismissedMoodleItems: List<Long> = emptyList(),
+    /** The graded parts from the syllabus; when set, the grade is counted per component. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val components: List<GradeComponent> = emptyList(),
 )
 
 @Serializable
@@ -212,6 +257,12 @@ private fun CourseTracker.isValid(): Boolean {
     if (attendance.sessions.any { it.id.isEmpty() }) return false
     if (points.gradingScale.any { it.grade !in 1..5 || it.minPercentage !in 0.0..100.0 }) return false
     if (points.totalPoints !in 1.0..10000.0) return false
+    for (comp in points.components) {
+        if (comp.id.isEmpty() || comp.name.isEmpty()) return false
+        comp.weightPercent?.let { if (it !in 0.0..100.0) return false }
+        comp.maxPoints?.let { if (!it.isFinite() || it < 0) return false }
+        comp.minPassPercent?.let { if (it !in 0.0..100.0) return false }
+    }
     for (a in points.assessments) {
         if (a.id.isEmpty() || a.name.isEmpty() || a.earnedPoints < 0 || a.maxPoints < 0) return false
         a.weightPercent?.let { if (it !in 0.0..100.0) return false }
@@ -241,7 +292,11 @@ internal fun parseTrackerData(raw: String?): CourseTrackerData? {
                 else -> existing.copy(startTime = existing.startTime.nonEmpty() ?: s.startTime, endTime = existing.endTime.nonEmpty() ?: s.endTime)
             }
         }
-        tracker.copy(attendance = tracker.attendance.copy(sessions = seen.values.sortedWith(SessionOrder)))
+        tracker.copy(
+            attendance = tracker.attendance.copy(sessions = seen.values.sortedWith(SessionOrder)),
+            // Syllabi read before parts were split ("Midterm exams (2 x 45 points)") come apart here.
+            points = tracker.points.copy(components = splitCombinedParts(tracker.points.components, tracker.points.assessments, tracker.points.totalPoints)),
+        )
     }
     return parsed.copy(trackers = trackers)
 }

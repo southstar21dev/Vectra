@@ -1,29 +1,23 @@
 package dev.southstar21.vectra.features.schedule
 
+import dev.southstar21.vectra.core.vault.LinkNotStoredException
 import dev.southstar21.vectra.core.data.KeyValueStore
-import dev.southstar21.vectra.core.network.CryptoClient
-import dev.southstar21.vectra.core.network.PocketBaseClient
 import dev.southstar21.vectra.core.network.VectraJson
-import dev.southstar21.vectra.core.network.pbString
-import dev.southstar21.vectra.core.network.string
 import dev.southstar21.vectra.core.util.runSuspendCatching
 import dev.southstar21.vectra.core.auth.AuthRepository
 import dev.southstar21.vectra.core.auth.SessionEndedException
+import dev.southstar21.vectra.core.vault.Links
+import dev.southstar21.vectra.core.vault.VaultLockedException
 import dev.southstar21.vectra.core.util.BackoffPolicy
 import dev.southstar21.vectra.core.util.retrying
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
-import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
@@ -33,10 +27,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -86,13 +78,13 @@ internal class AccountChangedException : IllegalStateException("You switched acc
 internal class SyncSupersededException : IllegalStateException("The Neptun sync was cancelled.")
 
 /**
- * Neptun calendar sync: fetch the ICS feed through the proxy, parse it, replace the stored
- * classes. Everything downstream hears about it through [onScheduleReplaced].
+ * Neptun calendar sync: this device fetches the ICS feed itself, parses it and keeps the classes
+ * on the device. The link comes from the account's vault ([Links]); the classes never leave the
+ * device. Everything downstream hears about it through [onScheduleReplaced].
  */
 
 internal class NeptunSyncService(
-    private val pb: PocketBaseClient,
-    private val crypto: CryptoClient,
+    private val links: Links,
     private val kv: KeyValueStore,
     private val auth: AuthRepository,
     private val http: HttpClient,
@@ -140,7 +132,7 @@ internal class NeptunSyncService(
         _neptunStatus.value = if (storedError != null) NeptunSyncStatus.Error else NeptunSyncStatus.Idle
     }
 
-    /** Fetch the Neptun ICS feed, always through the Apps Script proxy (Neptun blocks datacenter IPs). */
+    /** Fetch the Neptun ICS feed straight from Neptun, over this device's own connection. */
     suspend fun fetchNeptunIcs(url: String, maxRetries: Int = 3): String {
         val clean = url.trim()
         if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
@@ -150,8 +142,7 @@ internal class NeptunSyncService(
         if (maxRetries > 0) {
             runSuspendCatching {
                 retrying(policy) {
-                    val res = http.get(NEPTUN_ICS_PROXY_URL) {
-                        parameter("url", clean)
+                    val res = http.get(clean) {
                         // A sync must see the live feed, never the HTTP cache copy, and its URL carries the Neptun link: store nothing.
                         header(HttpHeaders.CacheControl, "no-cache, no-store")
                     }
@@ -187,8 +178,8 @@ internal class NeptunSyncService(
     }
 
     /**
-     * persistNeptunEvents: encrypt, then the atomic server-side replace. [owner] is the account the
-     * events belong to; the replace goes out with whoever is signed in, so it is checked again just before.
+     * persistNeptunEvents: keeps [events] as this device's Neptun classes. [owner] is the account
+     * they belong to, checked again just before the write.
      */
     suspend fun persistNeptunEvents(
         events: List<NeptunSyncEvent>,
@@ -196,23 +187,14 @@ internal class NeptunSyncService(
         epoch: Int = syncEpoch,
     ) = sessions.withSession(owner) {
         requireEpoch(epoch)
-        val encrypted = coroutineScope {
-            events.map { e -> async { neptunRecord(e) { v -> crypto.encrypt(v) } } }.awaitAll()
-        }
-        requireEpoch(epoch)
-        // Kept: the replace is authenticated as whoever is signed in when it leaves, so the owner is
-        // checked at the last moment before it is sent, not just through the session scope.
         requireOwner(owner)
-        pb.send("/api/vectra/neptun/replace", HttpMethod.Post, buildJsonObject { put("events", JsonArray(encrypted)) })
+        classes.replaceNeptun(owner, events.map { it.toScheduleEvent(owner) }, clockMs())
     }
 
-    /** Remove the Neptun-synced rows (URL cleared). */
+    /** Remove this device's Neptun classes (link removed). */
     suspend fun clearNeptunEvents() {
         val uid = userId ?: return
-        coroutineScope {
-            pb.collection("neptun_schedule_events").getFullList(filter = "user = ${pbString(uid)}")
-                .map { row -> async { pb.collection("neptun_schedule_events").delete(row.string("id").orEmpty()) } }.awaitAll()
-        }
+        classes.clearNeptun(uid)
     }
 
     /**
@@ -337,42 +319,52 @@ internal class NeptunSyncService(
         runSuspendCatching { kv.set(RATE_LIMIT_STORAGE_KEY, VectraJson.encodeToString(ListSerializer(Long.serializer()), valid)) }
     }
 
-    /** The saved subscription URL, decrypted ("" when none). */
-    suspend fun savedNeptunUrl(): String {
-        val raw = auth.profile.value?.neptunIcsUrl?.trim()?.ifEmpty { null } ?: return ""
-        return crypto.decryptUrl(raw).orEmpty()
-    }
+    /** The saved subscription URL ("" when none, or this device cannot open it yet). */
+    suspend fun savedNeptunUrl(): String = links.neptunUrl().orEmpty()
 
-    /** Save (encrypted) or clear the subscription link; clearing also removes the synced rows. */
+    /**
+     * Save (sealed with the account's vault key) or clear the subscription link; clearing also
+     * removes the classes. Saving on a device that is not linked yet fails with a message saying so.
+     */
     suspend fun saveNeptunUrl(url: String, claimFirstSync: Boolean = false) {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) {
             invalidateRunningSyncs()
             clearNeptunEvents()
-            auth.updateProfile(mapOf("neptun_ics_url" to JsonNull, "neptun_last_sync" to JsonNull))
+            links.setNeptunUrl(null, mapOf("neptun_last_sync" to JsonNull))
             onScheduleReplaced()
             return
         }
-        val encrypted = crypto.encrypt(trimmed)
         // The import wizard imports on confirm; the profile update must not start a second, unconfirmed sync.
         if (claimFirstSync) autoSyncAttempted = true
-        auth.updateProfile(mapOf("neptun_ics_url" to JsonPrimitive(encrypted)))
+        try {
+            links.setNeptunUrl(trimmed)
+        } catch (_: VaultLockedException) {
+            error(NOT_LINKED_YET)
+        }
     }
 
-    /** Sync on launch when never synced or the last sync is over 24h old. */
+    /**
+     * Sync on launch when this device has never fetched Neptun or its last fetch is over 24 h old.
+     * The stamp is the device's own: another device's sync does not fill this one.
+     */
     fun maybeAutoSync() {
         if (autoSyncAttempted) return
         val uid = userId ?: return
         val profile = auth.profile.value ?: return
-        val raw = profile.neptunIcsUrl?.trim()?.ifEmpty { null } ?: return
-        // Reached from both the user and the profile collectors: one check at a time.
+        if (!profile.hasNeptunLink) {
+            forgetUnlinkedClasses(uid)
+            return
+        }
+        // Reached from the user, profile and vault collectors: one check at a time.
         if (!autoSyncCheckRunning.compareAndSet(expect = false, update = true)) return
         // Released on completion, not in a finally: a scope that is already cancelled never runs its body.
         sessions.launchFor(uid) {
             try {
-                val url = crypto.decryptUrl(raw)
+                // Null until this device is linked; the vault collector calls again once it is.
+                val url = links.neptunUrl()
                 if (url.isNullOrEmpty() || autoSyncAttempted) return@launchFor
-                val last = parseLastSyncMs(profile.neptunLastSync)
+                val last = classes.localNeptun(uid)?.syncedAtMs?.takeIf { it > 0 }
                 val now = clockMs()
                 if (last == null || now - last > 24 * ONE_HOUR_MS) {
                     autoSyncAttempted = true
@@ -386,11 +378,13 @@ internal class NeptunSyncService(
         }.invokeOnCompletion { autoSyncCheckRunning.value = false }
     }
 
-    /** The profile's last-sync stamp as epoch ms; PocketBase writes it with a space, the app with a T. */
-    private fun parseLastSyncMs(stamp: String?): Long? {
-        stamp ?: return null
-        return runCatching { Instant.parse(stamp).toEpochMilliseconds() }.getOrNull()
-            ?: runCatching { Instant.parse(stamp.replace(' ', 'T')).toEpochMilliseconds() }.getOrNull()
+    /** The link was removed on another device: this one stops showing the classes it fetched. */
+    private fun forgetUnlinkedClasses(uid: String) {
+        sessions.launchFor(uid) {
+            if (classes.localNeptun(uid)?.events.isNullOrEmpty()) return@launchFor
+            runSuspendCatching { classes.clearNeptun(uid) }
+            onScheduleReplaced()
+        }
     }
 
     companion object {
@@ -402,5 +396,14 @@ internal class NeptunSyncService(
         private const val VERIFY_FETCH_ATTEMPTS = 2
         /** Wait after the first failed download; each further one waits this much longer. */
         private const val RETRY_STEP_MS = 1500L
+        const val NOT_LINKED_YET =
+            "This device isn't linked yet. Open Vectra on a device that is, then Settings, Linked devices, Link a device."
     }
+}
+
+/** The second line of the "Failed to save" toast. */
+internal fun neptunSaveProblem(e: Throwable): String = when {
+    e.message == NeptunSyncService.NOT_LINKED_YET -> NeptunSyncService.NOT_LINKED_YET
+    e is LinkNotStoredException -> e.message.orEmpty()
+    else -> "Check your connection and try again."
 }

@@ -1,5 +1,6 @@
 package dev.southstar21.vectra.features.schedule
 
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,7 +27,12 @@ import kotlin.time.Instant
 private fun statusKey(e: ScheduleEvent) = "${e.id}:${e.startTime}"
 
 /** The day's classes and items as list entries; anything without a readable time is left out. */
-private fun dayEntries(events: List<ScheduleEvent>, items: List<ScheduleItemOccurrence>, statuses: Map<String, CardAttendance>): List<DayEntry> =
+private fun dayEntries(
+    events: List<ScheduleEvent>,
+    items: List<ScheduleItemOccurrence>,
+    statuses: Map<String, CardAttendance>,
+    deadlines: List<DayDeadline>,
+): List<DayEntry> =
     events.mapNotNull { e ->
         val s = minuteOf(e.startTime)
         val end = minuteOf(e.endTime)
@@ -35,7 +41,7 @@ private fun dayEntries(events: List<ScheduleEvent>, items: List<ScheduleItemOccu
         val s = minuteOf(o.startTime)
         val end = minuteOf(o.endTime)
         if (s == null || end == null) null else DayEntry.Item(o, s, end)
-    }
+    } + deadlines.mapNotNull { dl -> minuteOf(dl.dueTime)?.let { DayEntry.Deadline(dl, it) } }
 
 /** Each class's status for the date: a composable read, so the list follows the tracker. */
 @Composable
@@ -44,6 +50,11 @@ private fun rememberDayStatuses(events: List<ScheduleEvent>, tracker: ScheduleCo
     for (e in events) key(e.id, e.startTime) { statuses[statusKey(e)] = tracker.attendanceStatus(e, dateStr) }
     return statuses
 }
+
+/** Deadlines for a date, and what tapping one does. The Moodle feature provides it. */
+internal class DayDeadlineSource(val on: (dateStr: String) -> List<DayDeadline>, val onClick: ((DayDeadline) -> Unit)?)
+
+internal val LocalDayDeadlines = compositionLocalOf { DayDeadlineSource({ emptyList() }, null) }
 
 /** Where the list's cards send taps, and the conflicts they show. */
 private class DayListCards(
@@ -58,6 +69,7 @@ private class DayListCards(
     val classConflictsByEventId: Map<String, List<ScheduleConflict>>,
     val itemConflictsById: Map<String, List<ScheduleConflict>>,
     val selectedCourseKey: String?,
+    val onDeadlineClick: ((DayDeadline) -> Unit)?,
 )
 
 /** One day's state: its plan, the statuses, "now", and what a check-in does. */
@@ -104,12 +116,15 @@ private class DayListScope(
             e.occurrence.item.completed == true -> CardAttendance.Present
             else -> CardAttendance.Unmarked
         }
+        // Handed in reads as done, like a ticked task.
+        is DayEntry.Deadline -> if (e.deadline.open) CardAttendance.Unmarked else CardAttendance.Present
     }
 
     fun stackActions(
         onToggleTask: ((ScheduleItem) -> Unit)?,
         onOpenEvent: ((ScheduleEvent) -> Unit)?,
         onOpenItem: ((ScheduleItem) -> Unit)?,
+        onOpenDeadline: ((DayDeadline) -> Unit)?,
     ) = StackActions(
         statusOf = ::stackStatus,
         onDisc = { e ->
@@ -123,6 +138,7 @@ private class DayListScope(
             when (e) {
                 is DayEntry.Class -> onOpenEvent?.let { open -> { open(e.event) } }
                 is DayEntry.Item -> onOpenItem?.let { open -> { open(e.occurrence.item) } }
+                is DayEntry.Deadline -> onOpenDeadline?.let { open -> { open(e.deadline) } }
             }
         },
     )
@@ -169,13 +185,16 @@ internal fun ScheduleDayList(
     offline: Boolean = false,
     /** The course open in the wide Schedule tab's side pane; its cards are outlined. */
     selectedCourseKey: String? = null,
+    /** Moodle deadlines due this day; by default whatever [LocalDayDeadlines] has for [dateStr]. */
+    deadlines: List<DayDeadline> = LocalDayDeadlines.current.on(dateStr),
+    onDeadlineClick: ((DayDeadline) -> Unit)? = LocalDayDeadlines.current.onClick,
     emptyPlaceholder: (@Composable () -> Unit)? = null,
 ) {
     val clock = rememberMinuteClock()
     val now = nowInBudapest(Instant.fromEpochMilliseconds(clock))
     val nowMinute = if (dateStr == now.ymd) now.minuteOfDay else null
     val statuses = rememberDayStatuses(events, tracker, dateStr)
-    val entries = remember(events, items, statuses) { dayEntries(events, items, statuses) }
+    val entries = remember(events, items, statuses, deadlines) { dayEntries(events, items, statuses, deadlines) }
     if (entries.isEmpty()) {
         emptyPlaceholder?.invoke()
         return
@@ -187,7 +206,7 @@ internal fun ScheduleDayList(
     val scope = DayListScope(rememberDayColors(), dateStr, nowMinute, statuses, plan, tracker, pendingSync, offline)
     val cards = DayListCards(
         timeFormat, intensiveCourses, onEventClick, onItemClick, onToggleTaskComplete, onResolveSyncConflict,
-        syncConflictIds, needsAcknowledgmentIds, classConflictsByEventId, itemConflictsById, selectedCourseKey,
+        syncConflictIds, needsAcknowledgmentIds, classConflictsByEventId, itemConflictsById, selectedCourseKey, onDeadlineClick,
     )
     DayListBody(scope, cards, modifier)
 }
@@ -202,7 +221,7 @@ private fun DayListBody(scope: DayListScope, cards: DayListCards, modifier: Modi
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (plan.finished.isNotEmpty()) {
-            FinishedStack(plan.finished, stackOpen, scope.d, cards.timeFormat, scope.stackActions(cards.onToggleTaskComplete, cards.onEventClick, cards.onItemClick), onToggle = { stackOpen = !stackOpen })
+            FinishedStack(plan.finished, stackOpen, scope.d, cards.timeFormat, scope.stackActions(cards.onToggleTaskComplete, cards.onEventClick, cards.onItemClick, cards.onDeadlineClick), onToggle = { stackOpen = !stackOpen })
         }
         for (row in plan.rows) key(row.key) { DayRowView(row, scope, cards) }
         if (plan.dayIsOver) DayDoneCard(scope.summary(), scope.d)
@@ -249,6 +268,7 @@ private fun DayRowView(row: DayRow, scope: DayListScope, cards: DayListCards) {
                     cards.onResolveSyncConflict?.let { cb -> { r: String -> cb(id, r) } },
                 )
             }
+            is DayEntry.Deadline -> DeadlineCard(e, scope.d, cards.timeFormat, cards.onDeadlineClick)
         }
     }
 }

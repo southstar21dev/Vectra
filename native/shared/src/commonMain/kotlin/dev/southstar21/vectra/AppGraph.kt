@@ -13,6 +13,7 @@ import dev.southstar21.vectra.core.network.AuthStore
 import dev.southstar21.vectra.core.network.CryptoClient
 import dev.southstar21.vectra.core.network.PocketBaseClient
 import dev.southstar21.vectra.core.platform.Connectivity
+import dev.southstar21.vectra.core.platform.DeviceLinking
 import dev.southstar21.vectra.core.platform.HttpCache
 import dev.southstar21.vectra.core.platform.Launcher
 import dev.southstar21.vectra.core.platform.LocationProvider
@@ -22,6 +23,13 @@ import dev.southstar21.vectra.core.platform.PushRegistrar
 import dev.southstar21.vectra.core.platform.platformName
 import dev.southstar21.vectra.core.platform.SecretCipher
 import dev.southstar21.vectra.core.platform.WidgetHost
+import dev.southstar21.vectra.core.vault.LinkedDevices
+import dev.southstar21.vectra.features.moodle.MoodleApi
+import dev.southstar21.vectra.features.moodle.MoodleFiles
+import dev.southstar21.vectra.features.moodle.MoodleRepository
+import dev.southstar21.vectra.core.vault.Links
+import dev.southstar21.vectra.core.vault.Pairing
+import dev.southstar21.vectra.core.vault.Vault
 import dev.southstar21.vectra.features.auth.PasskeyRepository
 import dev.southstar21.vectra.features.coursetracker.CourseTrackerRepository
 import dev.southstar21.vectra.features.coursetracker.CourseTrackerScheduleHooks
@@ -37,6 +45,7 @@ import dev.southstar21.vectra.features.transit.data.FutarSource
 import dev.southstar21.vectra.features.transit.data.RealFutarSource
 import dev.southstar21.vectra.features.transit.demo.DemoFutarSource
 import dev.southstar21.vectra.features.transit.demo.DemoSeeder
+import dev.southstar21.vectra.features.moodle.MoodleGradeSync
 import dev.southstar21.vectra.features.transit.data.TransitRepository
 import dev.southstar21.vectra.features.widgets.WidgetPublisher
 import dev.southstar21.vectra.features.schedule.NeptunSyncListener
@@ -76,6 +85,14 @@ abstract class AppGraph {
     internal abstract val push: PushRegistrar
     abstract val startup: ProcessStartup
     internal abstract val mapEnvironment: MapEnvironment
+    internal abstract val linking: DeviceLinking
+    internal abstract val vault: Vault
+    internal abstract val links: Links
+    internal abstract val pairing: Pairing
+    internal abstract val linkedDevices: LinkedDevices
+    internal abstract val moodleApi: MoodleApi
+    internal abstract val moodleRepository: MoodleRepository
+    internal abstract val moodleFiles: MoodleFiles
 
     abstract val appearanceRepository: AppearanceRepository
     internal abstract val passkeyRepository: PasskeyRepository
@@ -85,6 +102,7 @@ abstract class AppGraph {
     internal abstract val courseTrackerHooks: ScheduleCourseTrackerHooks
     internal abstract val transitRepository: TransitRepository
     internal abstract val demoSeeder: DemoSeeder
+    internal abstract val moodleGradeSync: MoodleGradeSync
     internal abstract val deviceLocation: DeviceLocation
     internal abstract val weatherRepository: WeatherRepository
     abstract val reminders: ReminderScheduler
@@ -125,6 +143,45 @@ abstract class AppGraph {
     @Provides
     internal fun provideCrypto(pb: PocketBaseClient, scope: CoroutineScope): CryptoClient = CryptoClient(pb, scope)
 
+    @SingleIn(AppScope::class)
+    @Provides
+    internal fun provideVault(pb: PocketBaseClient, auth: AuthRepository, kv: KeyValueStore, cipher: SecretCipher, scope: CoroutineScope): Vault =
+        Vault(pb, auth, kv, cipher, scope)
+
+    @SingleIn(AppScope::class)
+    @Provides
+    internal fun provideLinks(vault: Vault, auth: AuthRepository, crypto: CryptoClient): Links = Links(vault, auth, crypto)
+
+    @SingleIn(AppScope::class)
+    @Provides
+    internal fun providePairing(pb: PocketBaseClient, auth: AuthRepository, vault: Vault): Pairing = Pairing(pb, auth, vault)
+
+    @SingleIn(AppScope::class)
+    @Provides
+    internal fun provideLinkedDevices(pb: PocketBaseClient, auth: AuthRepository, kv: KeyValueStore, linking: DeviceLinking, push: PushRegistrar): LinkedDevices =
+        LinkedDevices(pb, auth, kv, linking, push)
+
+    @SingleIn(AppScope::class)
+    @Provides
+    internal fun provideMoodleApi(http: HttpClient): MoodleApi = MoodleApi(http)
+
+    @SingleIn(AppScope::class)
+    @Provides
+    internal fun provideMoodleFiles(api: MoodleApi, links: Links, launcher: Launcher): MoodleFiles = MoodleFiles(api, links, launcher)
+
+    @SingleIn(AppScope::class)
+    @Provides
+    internal fun provideMoodle(
+        api: MoodleApi,
+        links: Links,
+        auth: AuthRepository,
+        kv: KeyValueStore,
+        connectivity: Connectivity,
+        notifier: Notifier,
+        scope: CoroutineScope,
+        files: MoodleFiles,
+    ): MoodleRepository = MoodleRepository(api, links, auth, kv, connectivity, notifier, scope, files = files)
+
     /**
      * The sign-out listeners are declared here rather than registered by each repository as
      * it is built, so one that no screen has opened yet still runs. Lazy because a listener
@@ -145,12 +202,14 @@ abstract class AppGraph {
         crypto: CryptoClient,
         httpCache: HttpCache,
         transit: TransitRepository,
-        notifications: NotificationsRepository,
         reminders: ReminderScheduler,
         widgets: WidgetPublisher,
         passkeys: PasskeyRepository,
         schedule: ScheduleRepository,
         courseTracker: CourseTrackerRepository,
+        linkedDevices: LinkedDevices,
+        moodle: MoodleRepository,
+        moodleFiles: MoodleFiles,
     ): List<SessionListener> = listOf(
         object : SessionListener {
             override suspend fun onSessionCleared() = crypto.clearMemo()
@@ -167,10 +226,12 @@ abstract class AppGraph {
             override suspend fun flushPendingWrites() = courseTracker.flushPendingWrites()
         },
         transit,
-        notifications,
         reminders,
         widgets,
         passkeys,
+        linkedDevices,
+        moodle,
+        moodleFiles,
     )
 
     @SingleIn(AppScope::class)
@@ -190,13 +251,7 @@ abstract class AppGraph {
 
     @SingleIn(AppScope::class)
     @Provides
-    internal fun provideNotifications(
-        pb: PocketBaseClient,
-        auth: AuthRepository,
-        kv: KeyValueStore,
-        notifier: Notifier,
-        push: PushRegistrar,
-    ): NotificationsRepository = NotificationsRepository(pb, auth, kv, notifier, push)
+    internal fun provideNotifications(notifier: Notifier): NotificationsRepository = NotificationsRepository(notifier)
 
     @SingleIn(AppScope::class)
     @Provides
@@ -210,7 +265,8 @@ abstract class AppGraph {
         scope: CoroutineScope,
         updateGate: UpdateGate,
         crypto: CryptoClient,
-    ): ReminderScheduler = ReminderScheduler(kv, schedule, courseTracker, transit, notifier, auth, scope, updateGate, crypto)
+        moodle: MoodleRepository,
+    ): ReminderScheduler = ReminderScheduler(kv, schedule, courseTracker, transit, notifier, auth, scope, updateGate, crypto, moodle)
 
     @SingleIn(AppScope::class)
     @Provides
@@ -222,7 +278,8 @@ abstract class AppGraph {
         scope: CoroutineScope,
         updateGate: UpdateGate,
         appearance: AppearanceRepository,
-    ): WidgetPublisher = WidgetPublisher(schedule, courseTracker, auth, host, scope, updateGate, appearance)
+        moodle: MoodleRepository,
+    ): WidgetPublisher = WidgetPublisher(schedule, courseTracker, auth, host, scope, updateGate, appearance, moodle)
 
     @SingleIn(AppScope::class)
     @Provides
@@ -235,7 +292,8 @@ abstract class AppGraph {
         http: HttpClient,
         scope: CoroutineScope,
         neptunSync: NeptunSyncListener,
-    ): ScheduleRepository = ScheduleRepository(pb, crypto, kv, connectivity, auth, http, scope, neptunSync)
+        links: Links,
+    ): ScheduleRepository = ScheduleRepository(pb, crypto, kv, connectivity, auth, http, scope, neptunSync, links)
 
     @SingleIn(AppScope::class)
     @Provides
@@ -286,6 +344,16 @@ abstract class AppGraph {
         return TransitRepository(pb, crypto, kv, auth, connectivity, source, http, config.catalogOrigin, catalogCache, scope)
     }
 
+    /** Moodle grades into the course tracker's points; started from `AppStartup`. */
+    @SingleIn(AppScope::class)
+    @Provides
+    internal fun provideMoodleGradeSync(
+        moodle: MoodleRepository,
+        schedule: ScheduleRepository,
+        courseTracker: CourseTrackerRepository,
+        scope: CoroutineScope,
+    ): MoodleGradeSync = MoodleGradeSync(moodle, schedule, courseTracker, scope)
+
     /** Debug builds seed the demo accounts' trackers; started from `AppStartup`, does nothing in release. */
     @SingleIn(AppScope::class)
     @Provides
@@ -332,6 +400,7 @@ abstract class AppGraph {
             @Provides notifier: Notifier,
             @Provides push: PushRegistrar,
             @Provides widgetHost: WidgetHost,
+            @Provides linking: DeviceLinking,
         ): AppGraph
     }
 }

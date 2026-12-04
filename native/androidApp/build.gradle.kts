@@ -84,6 +84,15 @@ android {
     fun pocketbaseUrl(defaultProperty: String) = "\"${backendUrl(defaultProperty)}\""
     fun catalogOrigin(defaultProperty: String) = "\"${catalogOverride ?: backendUrl(defaultProperty)}\""
 
+    // Push (new sign-ins): the Firebase app is set up from these instead of google-services.json, so
+    // a build without them still works, with push off. Not secrets: they ship in every APK.
+    fun fcm(name: String) = "\"${providers.gradleProperty("vectra.fcm.$name").orNull.orEmpty()}\""
+    defaultConfig {
+        buildConfigField("String", "FCM_PROJECT_ID", fcm("projectId"))
+        buildConfigField("String", "FCM_API_KEY", fcm("apiKey"))
+        buildConfigField("String", "FCM_SENDER_ID", fcm("senderId"))
+    }
+
     buildTypes {
         debug {
             // Installs next to the release app. Passkeys need this package in assetlinks.json.
@@ -91,10 +100,12 @@ android {
             manifestPlaceholders["appLabel"] = "Vectra Dev"
             buildConfigField("String", "POCKETBASE_URL", pocketbaseUrl("vectra.pocketbaseUrl.debug"))
             buildConfigField("String", "CATALOG_ORIGIN", catalogOrigin("vectra.pocketbaseUrl.debug"))
+            buildConfigField("String", "FCM_APP_ID", fcm("appId.debug"))
         }
         release {
             buildConfigField("String", "POCKETBASE_URL", pocketbaseUrl("vectra.pocketbaseUrl.release"))
             buildConfigField("String", "CATALOG_ORIGIN", catalogOrigin("vectra.pocketbaseUrl.release"))
+            buildConfigField("String", "FCM_APP_ID", fcm("appId.release"))
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
@@ -197,6 +208,7 @@ dependencies {
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.glance.appwidget)
     implementation(libs.androidx.work.runtime)
+    implementation(libs.firebase.messaging)
     implementation(libs.androidx.profileinstaller)
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)

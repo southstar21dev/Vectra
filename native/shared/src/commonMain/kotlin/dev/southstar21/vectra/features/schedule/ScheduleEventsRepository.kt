@@ -24,6 +24,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -32,6 +33,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
+
+/** This device's Neptun classes and when it last fetched them (0: carried over, never fetched here). */
+@Serializable
+internal data class LocalNeptun(val events: List<ScheduleEvent>, val syncedAtMs: Long = 0)
 
 /** Who the schedule belongs to right now and whether the network is reachable. */
 internal class ScheduleSession(private val auth: AuthRepository, private val connectivity: Connectivity) {
@@ -70,6 +75,9 @@ internal class ScheduleEventsRepository(
     private val session: ScheduleSession,
 ) {
     private val eventsCache = OfflineCache(kv, UserKeys.SCHEDULE_EVENTS, ListSerializer(ScheduleEvent.serializer()))
+
+    /** Neptun classes stay on the device: each one fetches the calendar itself. */
+    private val neptunStore = OfflineCache(kv, UserKeys.NEPTUN_EVENTS, LocalNeptun.serializer())
 
     private val userId: String? get() = session.userId
     private val sessions get() = session.sessions
@@ -113,7 +121,7 @@ internal class ScheduleEventsRepository(
             _eventsLoading.value = true
             return
         }
-        val cached = eventsCache.read(uid)
+        val cached = cachedView(uid)
         _events.value = cached.orEmpty()
         _eventsLoading.value = cached == null && online
     }
@@ -124,7 +132,51 @@ internal class ScheduleEventsRepository(
         if (staleGate.isStale(eventsFetchedAt)) sessions.launchFor(uid) { runSuspendCatching { refreshEvents() } }
     }
 
-    suspend fun cached(uid: String): List<ScheduleEvent>? = eventsCache.read(uid)
+    suspend fun cached(uid: String): List<ScheduleEvent>? = cachedView(uid)
+
+    /** The last full list, with this device's own Neptun classes when it has fetched them since. */
+    private suspend fun cachedView(uid: String): List<ScheduleEvent>? {
+        val cached = eventsCache.read(uid)
+        val local = neptunStore.read(uid) ?: return cached
+        return sortEvents(cached.orEmpty().filter { it.source != "neptun" } + local.events)
+    }
+
+    suspend fun localNeptun(uid: String): LocalNeptun? = neptunStore.read(uid)
+
+    /**
+     * Keeps [events] as this device's Neptun classes, then drops the copy older versions kept on
+     * the server (best effort: the device's own copy is what counts from now on).
+     */
+    suspend fun replaceNeptun(uid: String, events: List<ScheduleEvent>, syncedAtMs: Long) {
+        writeEpoch++
+        neptunStore.write(uid, LocalNeptun(withNeptunIds(events), syncedAtMs))
+        dropServerNeptunRows(uid)
+    }
+
+    /** No Neptun classes on this device (the link was removed or the classes cleared). */
+    suspend fun clearNeptun(uid: String) {
+        writeEpoch++
+        val syncedAt = neptunStore.read(uid)?.syncedAtMs ?: 0
+        neptunStore.write(uid, LocalNeptun(emptyList(), syncedAt))
+        dropServerNeptunRows(uid)
+    }
+
+    private suspend fun dropServerNeptunRows(uid: String) = runSuspendCatching {
+        val rows = pb.collection(LEGACY_NEPTUN).getFullList(filter = "user = ${pbString(uid)}")
+        coroutineScope { rows.map { row -> async { pb.collection(LEGACY_NEPTUN).delete(row.string("id").orEmpty()) } }.awaitAll() }
+    }
+
+    /** Ids that stay put across syncs while the class does: what it is, when and where. */
+    private fun withNeptunIds(events: List<ScheduleEvent>): List<ScheduleEvent> {
+        val seen = HashMap<String, Int>()
+        return events.map { e ->
+            val base = listOf(e.courseCode, e.courseName, e.dayOfWeek, e.startTime, e.endTime, e.eventType, e.location, e.semester)
+                .joinToString("|").hashCode().toUInt().toString(16)
+            val n = seen.getOrElse(base) { 0 }
+            seen[base] = n + 1
+            e.copy(id = if (n == 0) "neptun-$base" else "neptun-$base-$n", source = "neptun")
+        }
+    }
 
     /** Classes just read from the cloud by someone else. */
     fun show(latest: List<ScheduleEvent>) {
@@ -149,7 +201,7 @@ internal class ScheduleEventsRepository(
     private suspend fun loadEvents(uid: String) {
         try {
             if (!online) {
-                _events.value = eventsCache.read(uid).orEmpty()
+                _events.value = cachedView(uid).orEmpty()
                 return
             }
             try {
@@ -164,7 +216,7 @@ internal class ScheduleEventsRepository(
             } catch (e: Throwable) {
                 // The fetch is shared: a cancellation that is not this load's own falls back to the cache like a failure.
                 rethrowIfOwnCancellation(e)
-                val cached = eventsCache.read(uid)
+                val cached = cachedView(uid)
                 if (!cached.isNullOrEmpty()) _events.value = cached
                 else _eventsError.value = EVENTS_LOAD_FAILED
             }
@@ -180,12 +232,18 @@ internal class ScheduleEventsRepository(
     internal suspend fun fetchShared(uid: String): List<ScheduleEvent> =
         fetchFlight.join(uid to writeEpoch, sessions.scopeFor(uid)) { fetchEventsFromCloud(uid) }.await()
 
-    /** fetchScheduleEventsFromCloud: decrypt both collections, sort by day then start, cache. */
+    /**
+     * Manual classes from the cloud, Neptun classes from this device. Until a device has fetched
+     * Neptun itself it shows the copy older versions kept on the server.
+     */
     suspend fun fetchEventsFromCloud(uid: String): List<ScheduleEvent> {
         val owner = "user = ${pbString(uid)}"
+        val local = neptunStore.read(uid)
         val (manualRows, neptunRows) = coroutineScope {
             val manual = async { pb.collection("schedule_events").getFullList(filter = owner, sort = "day_of_week,start_time") }
-            val neptun = async { pb.collection("neptun_schedule_events").getFullList(filter = owner) }
+            val neptun = async {
+                if (local != null) emptyList() else runSuspendCatching { pb.collection(LEGACY_NEPTUN).getFullList(filter = owner) }.getOrDefault(emptyList())
+            }
             manual.await() to neptun.await()
         }
         val clear = crypto.decryptAll(
@@ -199,15 +257,18 @@ internal class ScheduleEventsRepository(
             adaptManualRow(row, c["course_name"], c["instructor"], c["location"])
         }
         val neptunClear = clear.drop(manualFieldCount)
-        val neptun = neptunRows.mapIndexed { i, row ->
+        val neptun = local?.events ?: neptunRows.mapIndexed { i, row ->
             val c = NeptunColumns.clear(neptunClear, i)
             if (c.hasCiphertext) error("Could not decrypt the latest Neptun schedule.")
             adaptNeptunRow(row, c)
         }
-        val all = (manual + neptun).sortedWith(compareBy<ScheduleEvent> { it.dayOfWeek }.thenBy { it.startTime })
+        val all = sortEvents(manual + neptun)
         eventsCache.write(uid, all)
         return all
     }
+
+    private fun sortEvents(events: List<ScheduleEvent>) =
+        events.sortedWith(compareBy<ScheduleEvent> { it.dayOfWeek }.thenBy { it.startTime })
 
     private fun adaptManualRow(row: JsonObject, name: String?, instructor: String?, location: String?) = ScheduleEvent(
         id = row.string("id").orEmpty(),
@@ -304,9 +365,8 @@ internal class ScheduleEventsRepository(
         coroutineScope {
             pb.collection("schedule_events").getFullList(filter = owner)
                 .map { row -> async { pb.collection("schedule_events").delete(row.string("id").orEmpty()) } }.awaitAll()
-            pb.collection("neptun_schedule_events").getFullList(filter = owner)
-                .map { row -> async { pb.collection("neptun_schedule_events").delete(row.string("id").orEmpty()) } }.awaitAll()
         }
+        clearNeptun(uid)
     }
 
     suspend fun invalidateEvents() {
@@ -320,5 +380,8 @@ internal class ScheduleEventsRepository(
         const val EVENTS_LOAD_FAILED = "Could not load your classes. Pull down to try again."
         /** The encrypted columns of `schedule_events`, shared by create, update and the fetch. */
         val ManualColumns = EncryptedColumns(listOf("course_name", "instructor", "location"))
+
+        /** Where older versions kept Neptun classes; read until a device fetches its own, then emptied. */
+        const val LEGACY_NEPTUN = "neptun_schedule_events"
     }
 }

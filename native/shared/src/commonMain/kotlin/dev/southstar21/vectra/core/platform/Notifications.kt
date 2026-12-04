@@ -1,5 +1,8 @@
 package dev.southstar21.vectra.core.platform
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+
 import dev.southstar21.vectra.core.network.OneOrManySerializer
 import kotlinx.serialization.Serializable
 
@@ -28,7 +31,7 @@ interface Notifier {
 
 /** The two kinds of reminder; Android shows them on separate channels the user can mute apart. */
 @Serializable
-enum class ReminderChannel { Classes, Commute }
+enum class ReminderChannel { Classes, Commute, Deadlines }
 
 /** A notification set to appear at [atMs], whether or not the app is running then. */
 @Serializable
@@ -61,16 +64,25 @@ data class DepartureQuery(
 internal object DepartureQueryList : OneOrManySerializer<DepartureQuery>(DepartureQuery.serializer())
 
 /**
- * Native push registration (FCM on Android). The backend's push route sends Web
- * Push only today; a native transport needs the `fcm` changes described in
- * native/docs/BACKEND_CHANGES.md and a Firebase config, so this stays off until then.
+ * Where the server sends this device's pushes: an FCM registration token (Android) or an APNs
+ * device token ([kind] `apns`, or `apns_sandbox` for builds run from Xcode) with the app's bundle
+ * id as [topic].
  */
+data class PushToken(val token: String, val kind: String, val topic: String? = null)
+
+/** The platform's push registration (FCM on Android, APNs on iOS). */
 interface PushRegistrar {
+    /** False when this build has no push set up (no Firebase config, say). */
     val isConfigured: Boolean
-    suspend fun token(): String?
+
+    /** The current token, or null when there is none (yet). */
+    suspend fun token(): PushToken?
+
+    /** Ticks whenever the system issues a new token, so it is sent to the server again. */
+    val changes: Flow<Unit> get() = emptyFlow()
 }
 
 object NoPush : PushRegistrar {
     override val isConfigured = false
-    override suspend fun token(): String? = null
+    override suspend fun token(): PushToken? = null
 }

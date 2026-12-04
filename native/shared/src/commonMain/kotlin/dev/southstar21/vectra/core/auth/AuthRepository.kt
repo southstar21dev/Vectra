@@ -76,6 +76,12 @@ class AuthRepository internal constructor(
     internal val profile: StateFlow<Profile?> = store.state.map { it?.record?.let(Profile::from) }
         .stateIn(scope, SharingStarted.Eagerly, store.current?.record?.let(Profile::from))
 
+    /**
+     * The profile as the session holds it right now. [profile] follows on another coroutine, so
+     * code that reads a field it has just written uses this instead.
+     */
+    internal fun currentProfile(): Profile? = store.current?.record?.let(Profile::from)
+
     private val _sessionExpired = MutableStateFlow(false)
     /** One-shot hint for the login page after the watchdog signed us out. */
     val sessionExpired: StateFlow<Boolean> = _sessionExpired.asStateFlow()

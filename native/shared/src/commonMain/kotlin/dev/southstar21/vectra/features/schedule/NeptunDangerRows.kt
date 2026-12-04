@@ -14,7 +14,6 @@ import dev.southstar21.vectra.core.designsystem.components.SettingsRow
 import dev.southstar21.vectra.core.designsystem.icons.RemixIcons
 import dev.southstar21.vectra.core.designsystem.theme.Vectra
 import dev.southstar21.vectra.core.util.runSuspendCatching
-import kotlinx.serialization.json.JsonNull
 
 /**
  * The schedule's rows for the Settings Danger zone: unlinking Neptun and clearing every class.
@@ -22,7 +21,7 @@ import kotlinx.serialization.json.JsonNull
  */
 internal fun neptunDangerRows(repo: ScheduleRepository, auth: AuthRepository): List<@Composable () -> Unit> = listOf(
     { RemoveNeptunLinkRow(repo, auth) },
-    { ClearClassesRow(repo, auth) },
+    { ClearClassesRow(repo) },
 )
 
 @Composable
@@ -30,7 +29,7 @@ private fun RemoveNeptunLinkRow(repo: ScheduleRepository, auth: AuthRepository) 
     val c = Vectra.colors
     val toaster = LocalToaster.current
     val profile by auth.profile.collectAsStateWithLifecycle()
-    val linked = !profile?.neptunIcsUrl.isNullOrBlank()
+    val linked = profile?.hasNeptunLink == true
     var confirm by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     SettingsRow(
@@ -60,7 +59,7 @@ private fun RemoveNeptunLinkRow(repo: ScheduleRepository, auth: AuthRepository) 
 }
 
 @Composable
-private fun ClearClassesRow(repo: ScheduleRepository, auth: AuthRepository) {
+private fun ClearClassesRow(repo: ScheduleRepository) {
     val c = Vectra.colors
     val toaster = LocalToaster.current
     var confirm by remember { mutableStateOf(false) }
@@ -81,7 +80,8 @@ private fun ClearClassesRow(repo: ScheduleRepository, auth: AuthRepository) {
             clearing = true
             runSuspendCatching {
                 repo.clearAllEvents()
-                auth.updateProfile(mapOf("neptun_ics_url" to JsonNull, "neptun_last_sync" to JsonNull))
+                // Both link fields (the sealed one and an old readable one) and the sync stamp.
+                repo.saveNeptunUrl("")
             }
                 .onSuccess { toaster.success("All classes cleared") }
                 .onFailure { toaster.error("Could not clear your classes", it.message) }

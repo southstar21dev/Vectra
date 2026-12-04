@@ -35,7 +35,29 @@ internal sealed interface DayEntry {
         override val title get() = occurrence.item.title
         override val cancelled get() = false
     }
+
+    /** Something due from Moodle: placed like a task, at its due minute. */
+    data class Deadline(val deadline: DayDeadline, override val start: Int) : DayEntry {
+        override val end get() = start
+        override val key get() = "d:${deadline.id}"
+        override val title get() = deadline.title
+        override val cancelled get() = false
+    }
 }
+
+/** A deadline as the day list shows it; the Moodle feature fills these in. */
+internal data class DayDeadline(
+    val id: String,
+    val title: String,
+    /** "Data Structures, assignment". */
+    val subtitle: String,
+    /** "ASSIGNMENT", "QUIZ". */
+    val typeWord: String,
+    /** "HH:mm" in Budapest time. */
+    val dueTime: String,
+    /** Still to do; a submitted one is struck through. */
+    val open: Boolean,
+)
 
 internal enum class BreakState { Now, Next, Later }
 
@@ -132,7 +154,7 @@ private fun withBreakStates(rows: List<DayRow>, nowMinute: Int?): List<DayRow> {
 
 /** Classes and shifts that run at the same time; tasks are deadlines, not places to be. */
 private fun findOverlaps(sorted: List<DayEntry>): Map<String, Overlap> {
-    val timed = sorted.filter { !it.cancelled && !(it is DayEntry.Item && it.occurrence.item.isTask) }
+    val timed = sorted.filter { !it.cancelled && it !is DayEntry.Deadline && !(it is DayEntry.Item && it.occurrence.item.isTask) }
     val overlaps = LinkedHashMap<String, Overlap>()
     for ((i, later) in timed.withIndex()) {
         val earlier = timed.subList(0, i).lastOrNull { it.end > later.start && it.start < later.end } ?: continue

@@ -121,3 +121,17 @@ RiVipCrownLine
 RiWalkLine
 RiWifiOffLine
 RiWindyLine
+RiSmartphoneLine
+RiTabletLine
+RiMacbookLine
+RiQrScanLine
+RiQrCodeLine
+RiCameraOffLine
+RiUserForbidLine
+RiMegaphoneLine
+RiFileTextLine
+RiFolderLine
+RiFilePdf2Line
+RiLoginBoxLine
+RiKey2Line
+RiGlobalLine

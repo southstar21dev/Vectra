@@ -4,7 +4,6 @@ import androidx.compose.ui.window.ComposeUIViewController
 import dev.southstar21.vectra.AppGraph
 import dev.southstar21.vectra.VectraApp
 import dev.southstar21.vectra.core.config.VectraConfig
-import dev.southstar21.vectra.core.platform.NoPush
 import dev.southstar21.vectra.core.util.runSuspendCatching
 import dev.southstar21.vectra.navigation.DeepLinks
 import dev.zacsweers.metro.createGraphFactory
@@ -61,8 +60,9 @@ object IosApp {
             launcher = IosLauncher(),
             passkeyAuthenticator = IosPasskeyAuthenticator(),
             notifier = notifier,
-            push = NoPush,
+            push = IosPush,
             widgetHost = IosWidgets,
+            linking = IosDeviceLinking(),
         )
     }
 

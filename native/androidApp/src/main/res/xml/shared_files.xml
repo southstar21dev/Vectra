@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Downloaded files the app hands to another app to open (Moodle PDFs, slides); see AndroidLauncher.openFile. -->
+<paths>
+    <cache-path name="opened" path="opened-files/" />
+</paths>

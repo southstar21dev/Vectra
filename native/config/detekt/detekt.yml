@@ -72,3 +72,6 @@ Compose:
       - LocalTabSelected
       - LocalNavigator
       - LocalWPalette
+      - LocalDayDeadlines
+      - LocalCourseHubMoodle
+      - LocalButtonShape

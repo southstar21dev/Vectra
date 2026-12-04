@@ -1,5 +1,7 @@
 package dev.southstar21.vectra.features.dashboard
 
+import dev.southstar21.vectra.features.moodle.DueSection
+import dev.southstar21.vectra.features.moodle.MoodleKeyBanner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -83,10 +85,12 @@ internal fun DashboardScreen(graph: AppGraph) {
                 launch { schedule.refreshItems(force = true) }
                 launch { runSuspendCatching { graph.courseTrackerRepository.refresh() } }
                 launch { graph.transitRepository.refresh() }
+                launch { graph.moodleRepository.refresh() }
             }
         },
     ) {
         if (!online) OfflineBanner(message = "No internet connection: Dashboard operating in cached offline mode")
+        MoodleKeyBanner(graph)
         if (wide) {
             // Two columns: weather, holidays and transit on the left, today's classes on the right.
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(WideColumnGap)) {
@@ -96,7 +100,10 @@ internal fun DashboardScreen(graph: AppGraph) {
                     Reveal(1) { HolidayCard() }
                     Reveal(2) { transit(24.dp) }
                 }
-                Column(Modifier.weight(1f)) { Reveal(3) { TodaySection(graph, topGap = 0.dp) } }
+                Column(Modifier.weight(1f)) {
+                    Reveal(3) { TodaySection(graph, topGap = 0.dp) }
+                    Reveal(4) { DueSection(graph) }
+                }
             }
         } else {
             // Weather and holidays each leave 24dp under themselves.
@@ -104,8 +111,10 @@ internal fun DashboardScreen(graph: AppGraph) {
             Reveal(1) { HolidayCard() }
             // Today's classes: separate cards straight on the page, finished ones stacked on top.
             Reveal(2) { TodaySection(graph) }
+            // Moodle deadlines, when Moodle is linked.
+            Reveal(3) { DueSection(graph) }
             // Transit: a header and separate line-strip cards, like today's classes.
-            Reveal(3) { transit(24.dp) }
+            Reveal(4) { transit(24.dp) }
         }
     }
 
