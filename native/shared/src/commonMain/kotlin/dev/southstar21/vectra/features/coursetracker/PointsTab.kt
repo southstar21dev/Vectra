@@ -400,7 +400,7 @@ internal fun PointsTab(
                 }
             } else {
                 // One card, the assessments as rows by date, hairlines between them.
-                Column(Modifier.fillMaxWidth().plannerCard(Radius.Card)) {
+                Column(Modifier.fillMaxWidth().plannerCard(Radius.Card).clip(Radius.Card)) {
                     assessments.sortedWith(compareBy(nullsLast()) { it.date }).forEachIndexed { i, item ->
                         key(item.id) {
                             AssessmentRow(
@@ -448,7 +448,7 @@ private fun SyllabusParts(scores: List<ComponentScore>, replacements: Replacemen
     val c = Vectra.colors
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         VText("Graded parts", style = vtext(TypeScale.BodyLarge, Weight.Extrabold, Tracking.Tight), color = c.textPrimary)
-        Column(Modifier.fillMaxWidth().plannerCard(Radius.Card)) {
+        Column(Modifier.fillMaxWidth().plannerCard(Radius.Card).clip(Radius.Card)) {
             scores.forEachIndexed { i, s ->
                 val graded = s.items.count { it.isScored }
                 val earned = s.items.filter { it.isScored }.sumOf { it.earnedPoints }
