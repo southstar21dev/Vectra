@@ -4,7 +4,9 @@ package dev.southstar21.vectra.features.coursetracker
  * Parts that replace others instead of adding to them: a retake of the midterm, a make-up exam, a
  * comprehensive exam for students who failed the midterm. A replacement never adds to the grade.
  * When it counts, its result stands in for the parts it replaces, with their share of the grade
- * (or their points); when it doesn't, it is left out. A must-pass part that was failed doesn't fail
+ * (or their points); when it doesn't, it is left out. A retake "if you fail" of a part Vectra split
+ * into pieces (Midterm exam 1 and 2 of "Midterm exams (2 x 45 points)") stands in for the pieces
+ * failed, or else the ones missed: a midterm passed keeps counting. A must-pass part that was failed doesn't fail
  * the course while a replacement for it is still ahead: the grade waits on the replacement.
  *
  * The grade itself is then worked out as for any course, from the parts and items left after the
@@ -59,6 +61,10 @@ internal data class ReplacementOutcome(
     val waitingOn: Map<String, List<GradeComponent>>,
     /** The best grade possible after the replacements that count or are needed, when one caps it. */
     val gradeCap: Int?,
+    /** The replacement whose maxGrade is [gradeCap]. */
+    val capBy: GradeComponent? = null,
+    /** Counted replacements whose result their maxPercent held down. */
+    val heldDown: List<GradeComponent> = emptyList(),
 ) {
     val needed: List<ReplacementStatus> get() = statuses.filter { it.state == ReplacementState.Needed }
 
@@ -77,6 +83,9 @@ internal class ResolvedParts(
 /** Must-pass without a stated minimum, and the line a retake "if you fail" is measured by: half. */
 private const val PassDefaultPercent = 50.0
 private const val Epsilon = 1e-9
+
+/** A piece of a split part: the part's id and a number ("syllabus-2-1", see CombinedParts.kt). */
+private val PieceId = Regex("""^(.+-\d+)-\d+$""")
 
 /** One part of the grade as it stands: an ordinary part, or a replacement with what it absorbed. */
 private class Slot(
@@ -131,6 +140,8 @@ private class Resolver(private val assessments: List<AssessmentItem>, private va
     private val statuses = mutableListOf<ReplacementStatus>()
     private val replacedBy = mutableMapOf<String, GradeComponent>()
     private var cap: Int? = null
+    private var capBy: GradeComponent? = null
+    private val heldDown = mutableListOf<GradeComponent>()
 
     fun run(): ResolvedParts {
         components.forEachIndexed { i, c -> if (targets[i].isEmpty()) slots += ordinarySlot(c) }
@@ -149,14 +160,21 @@ private class Resolver(private val assessments: List<AssessmentItem>, private va
         )
     }
 
-    private fun capAt(grade: Int?) {
-        if (grade != null) cap = minOf(cap ?: grade, grade)
+    private fun capAt(r: GradeComponent) {
+        val grade = r.maxGrade ?: return
+        val current = cap
+        if (current == null || grade < current) {
+            cap = grade
+            capBy = r
+        }
     }
 
     /** Where replacement [r] stands, and when it counts, the slot it makes of what it replaces. */
     private fun settle(r: GradeComponent, ids: List<String>) {
-        val instead = ids.map { components[index.getValue(it)] }
-        val hit = slots.filter { s -> s.members.any { it in ids } }
+        val all = slots.filter { s -> s.members.any { it in ids } }
+        val hit = if (r.replaceRule == ReplaceRule.IfBetter || r.replaceRule == ReplaceRule.Always) all else failedPieces(all, ids)
+        val named = if (hit.size == all.size) ids else ids.filter { id -> hit.any { id in it.members } }
+        val instead = named.map { components[index.getValue(it)] }
         val own = scores.getValue(r.id)
         val limit = r.maxPercent?.takeIf { it in 0.0..100.0 }
         val rate = own.rate?.let { if (limit != null) minOf(it, limit) else it }
@@ -176,7 +194,7 @@ private class Resolver(private val assessments: List<AssessmentItem>, private va
         val failed = hit.filter { it.failed }
         if (failed.isEmpty()) return if (hit.any { it.belowPass }) ReplacementState.Possible else ReplacementState.Waiting
         failed.forEach { it.waitingOn += r }
-        capAt(r.maxGrade)
+        capAt(r)
         return ReplacementState.Needed
     }
 
@@ -198,6 +216,8 @@ private class Resolver(private val assessments: List<AssessmentItem>, private va
         val points = hit.mapNotNull { it.points }.takeIf { it.isNotEmpty() }?.sum()
         val ownMax = r.maxPoints ?: own.items.filter { it.isScored && it.maxPoints > 0 }.sumOf { it.maxPoints }.takeIf { it > 0 }
         val ownRate = own.rate ?: rate
+        // How much of its result counts, when its maxPercent holds it down.
+        val held = limit?.takeIf { ownRate > it }?.let { it / ownRate }
         slots.removeAll(hit)
         slots += Slot(
             members = hit.flatMap { it.members }.toSet() + r.id,
@@ -210,11 +230,34 @@ private class Resolver(private val assessments: List<AssessmentItem>, private va
             weight = hit.mapNotNull { it.weight }.takeIf { it.isNotEmpty() }?.sum(),
             points = points,
             scale = if (points != null && ownMax != null) points / ownMax else 1.0,
-            cap = if (limit != null && ownRate > limit) limit / ownRate else 1.0,
+            cap = held ?: 1.0,
         )
-        hit.flatMap { it.members }.forEach { replacedBy[it] = r }
-        capAt(r.maxGrade)
+        record(r, hit, held != null)
     }
+
+    /** What a counted replacement took over, whether its maxPercent held it down, and its cap. */
+    private fun record(r: GradeComponent, hit: List<Slot>, held: Boolean) {
+        hit.flatMap { it.members }.forEach { replacedBy[it] = r }
+        if (held) heldDown += r
+        capAt(r)
+    }
+
+    /**
+     * Of the slots a retake "if you fail" would take over, the pieces of a split part that call for
+     * it: those below a pass, else those missed, else (all passed) all of them, so it doesn't count.
+     * Whole parts are left as they are: the syllabus named each one it replaces.
+     */
+    private fun failedPieces(hit: List<Slot>, ids: List<String>): List<Slot> {
+        val parents = ids.groupBy { pieceOf(it) }.filter { (p, pieces) -> p != null && p !in index && pieces.size >= 2 }.keys
+        if (parents.isEmpty()) return hit
+        val pieces = hit.filter { s -> s.members.size == 1 && pieceOf(s.members.single()) in parents }
+        val kept = pieces.groupBy { pieceOf(it.members.single()) }.values.flatMap { group ->
+            group.filter { it.belowPass }.ifEmpty { group.filter { it.rate == null } }.ifEmpty { group }
+        }.toSet()
+        return hit.filter { it !in pieces || it in kept }
+    }
+
+    private fun pieceOf(id: String): String? = PieceId.find(id)?.groupValues?.get(1)
 
     /** The parts and items the grade is worked out from; a failed part waiting on a retake is left out. */
     private fun result(): ResolvedParts {
@@ -240,6 +283,8 @@ private class Resolver(private val assessments: List<AssessmentItem>, private va
                 replacedBy = replacedBy,
                 waitingOn = slots.filter { it.waitingOn.isNotEmpty() }.associate { it.source.id to it.waitingOn.toList() },
                 gradeCap = cap,
+                capBy = capBy,
+                heldDown = heldDown.toList(),
             ),
         )
     }

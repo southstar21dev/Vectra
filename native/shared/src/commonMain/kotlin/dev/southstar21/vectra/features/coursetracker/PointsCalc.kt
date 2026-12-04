@@ -36,6 +36,8 @@ internal data class PointsSummary(
     val trackGrade: Int = estimatedGrade,
     /** Retakes and other parts that replace others, and where each stands; null without any. */
     val replacements: ReplacementOutcome? = null,
+    /** The replacement whose maxGrade holds [trackGrade] below what the work earns; null when none does. */
+    val gradeCappedBy: GradeComponent? = null,
 )
 
 /** Far below anything a percentage is shown with, far above double rounding error. */
@@ -146,6 +148,7 @@ private fun summaryWithRetakes(
         estimatedGrade = minOf(summary.estimatedGrade, cap),
         trackGrade = minOf(summary.trackGrade, cap),
         replacements = resolved.outcome,
+        gradeCappedBy = resolved.outcome.capBy.takeIf { cap < summary.trackGrade },
     )
 }
 

@@ -206,10 +206,11 @@ private fun ColumnScope.AssessmentForm(
 @Composable
 private fun SheetTitle(title: String, courseName: String?, onDelete: (() -> Unit)?) {
     val c = Vectra.colors
-    Row(Modifier.fillMaxWidth().padding(start = FlowGutter, end = 12.dp, bottom = 16.dp), verticalAlignment = Alignment.Top) {
+    // Long names wrap rather than being cut; without the delete button the text keeps the sheet's margin.
+    Row(Modifier.fillMaxWidth().padding(start = FlowGutter, end = if (onDelete != null) 12.dp else FlowGutter, bottom = 16.dp), verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f).padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            VText(title, Modifier.semantics { heading() }, vtext(TypeScale.Headline, Weight.Extrabold, Tracking.Heading), c.textPrimary, maxLines = 2)
-            if (!courseName.isNullOrEmpty()) VText(courseName, style = vtext(TypeScale.Body), color = c.textSecondary, maxLines = 1)
+            VText(title, Modifier.semantics { heading() }, vtext(TypeScale.Headline, Weight.Extrabold, Tracking.Heading), c.textPrimary)
+            if (!courseName.isNullOrEmpty()) VText(courseName, style = vtext(TypeScale.Body), color = c.textSecondary)
         }
         if (onDelete != null) {
             VButton(onDelete, variant = ButtonVariant.Ghost, size = ButtonSize.Icon, contentDescription = "Delete assessment") {
@@ -263,9 +264,10 @@ private fun ScoreSection(draft: AssessmentDraft) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ScoreBox(draft.earned, { draft.earned = it; if (it.isEmpty()) draft.minusDropped = false }, "Your points", Modifier.weight(1f), placeholder = "-", onMinus = { draft.minusDropped = true })
+        // The minus note lasts until the next edit without a minus.
+        ScoreBox(draft.earned, { draft.earned = it; draft.minusDropped = false }, "Your points", Modifier.weight(1f), placeholder = "-", onMinus = { draft.minusDropped = true })
         VText("out of", style = vtext(TypeScale.Body, Weight.Semibold), color = c.textSecondary)
-        ScoreBox(draft.maxPoints, { draft.maxPoints = it; draft.maxError = null }, "Out of", Modifier.weight(1f), invalid = draft.maxError != null)
+        ScoreBox(draft.maxPoints, { draft.maxPoints = it; draft.maxError = null; draft.minusDropped = false }, "Out of", Modifier.weight(1f), invalid = draft.maxError != null)
     }
     val earned = draft.earnedValue
     val max = draft.maxValue

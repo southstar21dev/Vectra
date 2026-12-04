@@ -229,7 +229,8 @@ internal fun PointsTab(
     // Weighted with no share known for anything (Moodle's items, before the syllabus gives weights):
     // "0% of the grade secured" next to a grade would only contradict it, so that line waits.
     val sharesUnknown = weighted && !byParts && counted.isNotEmpty() && counted.none { it.weightPercent != null }
-    val weightTotal = assessments.filter { it.id != editing?.id }.sumOf { it.weightPercent ?: 0.0 }
+    // The syllabus's parts count too: a new item's share adds to theirs.
+    val weightTotal = weightTotal(assessments, components, editing?.id)
     val hasGrades = assessments.isNotEmpty()
     // The grade for how the graded work went; the bar below shows how much of the course is secured.
     val grade = summary.trackGrade
@@ -250,12 +251,13 @@ internal fun PointsTab(
                 }
                 if (summary.scoredMax > 0 && summary.gradedShare < 100 - 0.5) {
                     VText(
-                        "On track: ${roundHalfUpToInt(summary.gradedPercentage)}% on what's graded so far",
+                        "On track: ${cutoffSafePercent(summary.gradedPercentage, scale)}% on what's graded so far",
                         Modifier.padding(top = 2.dp),
                         vtext(TypeScale.Caption).tnum(),
                         c.textSecondary,
                     )
                 }
+                gradeCapNote(summary)?.let { VText(it, Modifier.padding(top = 2.dp), vtext(TypeScale.Caption), c.textSecondary) }
             } else {
                 VText("No grade yet", style = vtext(TypeScale.Title, Weight.Black, Tracking.Tight), color = c.textPrimary)
             }
@@ -298,7 +300,7 @@ internal fun PointsTab(
                     VText(
                         buildAnnotatedString {
                             withStyle(SpanStyle(fontSize = 15.sp, fontWeight = Weight.Extrabold, color = c.textPrimary)) {
-                                append(if (weighted) "${roundHalfUpToInt(summary.overallPercentage)}%" else formatNumber(summary.totalEarned))
+                                append(if (weighted) "${cutoffSafePercent(summary.overallPercentage, scale)}%" else formatNumber(summary.totalEarned))
                             }
                             withStyle(SpanStyle(fontSize = 13.sp, color = c.textSecondary)) {
                                 append(if (weighted) " of the grade secured" else " / ${formatNumber(totalPoints)} pts")
@@ -414,7 +416,6 @@ internal fun PointsTab(
                         key(item.id) {
                             AssessmentRow(
                                 item = item,
-                                gradingScale = scale,
                                 weighted = weighted,
                                 onUpdate = { transform -> onUpdateAssessment(item.id, transform) },
                                 onEdit = { editing = item; showSheet = true },
@@ -530,7 +531,8 @@ private fun RetakeNeeded(outcome: ReplacementOutcome, scores: List<ComponentScor
                         withStyle(SpanStyle(fontWeight = Weight.Semibold, color = c.tints.amber.text)) {
                             append(if (i > 0) ", " else "")
                             append(s.component.name)
-                            s.rate?.let { append(" (${roundHalfUpToInt(it)}%, needs ${formatNumber(s.component.minPassPercent ?: 50.0)}%)") }
+                            val min = s.component.minPassPercent ?: 50.0
+                            s.rate?.let { append(" (${cutoffSafePercent(it, listOf(min))}%, needs ${formatNumber(min)}%)") }
                         }
                     }
                     append(". ")

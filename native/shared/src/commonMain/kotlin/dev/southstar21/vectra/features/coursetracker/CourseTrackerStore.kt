@@ -336,20 +336,20 @@ internal fun applyAssessments(
     identity: CourseIdentity,
     now: String = nowIso(),
     mutate: (List<AssessmentItem>) -> List<AssessmentItem>,
-): CourseTrackerData = data.withTracker(identity, now) { it.copy(points = it.points.copy(assessments = mutate(it.points.assessments))) }
+): CourseTrackerData = data.withTracker(identity, now) { it.copy(points = it.points.copy(assessments = mutate(it.points.assessments)).withSplitParts()) }
 
 /** Deletes an assessment; a Moodle one is remembered, so the Moodle sync doesn't add it back. */
 internal fun applyRemoveAssessment(data: CourseTrackerData, identity: CourseIdentity, itemId: String, now: String = nowIso()) =
     data.withTracker(identity, now, create = false) { t ->
         val removed = t.points.assessments.firstOrNull { it.id == itemId }
         val dismissed = removed?.moodleItemId?.let { (t.points.dismissedMoodleItems + it).distinct() } ?: t.points.dismissedMoodleItems
-        t.copy(points = t.points.copy(assessments = t.points.assessments.filter { it.id != itemId }, dismissedMoodleItems = dismissed))
+        t.copy(points = t.points.copy(assessments = t.points.assessments.filter { it.id != itemId }, dismissedMoodleItems = dismissed).withSplitParts())
     }
 
 /** Adds an assessment; adding a Moodle one back (undo) lets the Moodle sync keep it again. */
 internal fun applyAddAssessment(data: CourseTrackerData, identity: CourseIdentity, item: AssessmentItem, now: String = nowIso()) =
     data.withTracker(identity, now) { t ->
-        t.copy(points = t.points.copy(assessments = t.points.assessments + item, dismissedMoodleItems = t.points.dismissedMoodleItems - setOfNotNull(item.moodleItemId)))
+        t.copy(points = t.points.copy(assessments = t.points.assessments + item, dismissedMoodleItems = t.points.dismissedMoodleItems - setOfNotNull(item.moodleItemId)).withSplitParts())
     }
 
 internal fun applyGradingScale(data: CourseTrackerData, identity: CourseIdentity, scale: List<GradingScaleTier>, now: String = nowIso()) =

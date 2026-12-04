@@ -20,6 +20,17 @@ internal fun splitByItems(c: GradeComponent, items: List<AssessmentItem>): List<
 }
 
 /**
+ * The points with their parts split as soon as the items tell how: logging "Midterm 1" out of 45 in
+ * "Midterm exams, 90 points" makes it two parts there and then, not on the next load. A split stays
+ * when its items are deleted: the items only told what the syllabus already meant (two midterms), and
+ * the log sheet goes on offering "Midterm exam 1" and "Midterm exam 2".
+ */
+internal fun TrackerPoints.withSplitParts(): TrackerPoints {
+    val split = splitCombinedParts(components, assessments, totalPoints)
+    return if (split == components) this else copy(components = split)
+}
+
+/**
  * Without a part that is only the total of the parts right after or before it ("Homeworks, 10
  * points" over "Bloomberg Certificate, 5" and "StockTrak, 5"), when counting it would take the
  * parts past what the course is out of.

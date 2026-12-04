@@ -205,4 +205,50 @@ class GradeReplacementsTest {
         assertNull(comp.maxGrade)
         assertTrue(tracker.points.components.dropLast(1).all { it.replaces.isEmpty() && it.replaceRule == null })
     }
+
+    // "Midterm exams (2 x 45 points)", must-pass at 40%, with one retake for them that caps the grade at 3.
+    private val splitCourse = splitCombinedParts(
+        listOf(
+            GradeComponent("syllabus-1", "Homework", "homework", maxPoints = 10.0, keywords = listOf("homework")),
+            GradeComponent("syllabus-2", "Midterm exams (2 x 45 points)", "exam", maxPoints = 90.0, isMustPass = true, minPassPercent = 40.0, keywords = listOf("midterm")),
+            GradeComponent("syllabus-3", "Retake exam", "exam", maxPoints = 90.0, replaces = listOf("syllabus-2"), replaceRule = ReplaceRule.IfFailed, maxGrade = 3),
+        ),
+    )
+
+    private fun splitSummary(vararg items: AssessmentItem) = calculatePointsSummary(items.toList(), false, DefaultGradingScale, 100.0, splitCourse)
+
+    @Test fun aRetakeOfASplitPartStandsInForTheFailedPieceOnly() {
+        val homework = item("Homework", 8.0, 10.0)
+        val failed = item("Midterm 1", 15.0, 45.0)
+        val passed = item("Midterm 2", 40.0, 45.0)
+        val waiting = splitSummary(homework, failed, passed)
+        assertEquals(ReplacementState.Needed, waiting.replacements.state("syllabus-3"))
+        assertEquals(listOf("Midterm exam 1"), waiting.replacements!!.statusOf("syllabus-3")!!.instead.map { it.name })
+
+        val retaken = splitSummary(homework, failed, passed, item("Retake exam", 80.0, 90.0))
+        assertEquals(ReplacementState.Counted, retaken.replacements.state("syllabus-3"))
+        assertEquals(setOf("syllabus-2-1"), retaken.replacements!!.replacedBy.keys, "the passed midterm keeps counting")
+        assertEquals(8.0 + 40.0 + 40.0, retaken.totalEarned, 1e-9, "80 of 90 is worth 40 of the failed midterm's 45")
+        assertEquals(3, retaken.trackGrade, "88% would be a 5, the retake caps it")
+        assertEquals("Retake exam caps the grade at 3", gradeCapNote(retaken))
+        assertEquals(8.0 + 40.0 + 25.0, splitSummary(homework, failed, passed, item("Retake exam", 50.0, 90.0)).totalEarned, 1e-9)
+    }
+
+    @Test fun aRetakeOfASplitPartAfterPassingBothDoesNotCount() {
+        val s = splitSummary(item("Midterm 1", 30.0, 45.0), item("Midterm 2", 40.0, 45.0), item("Retake exam", 90.0, 90.0))
+        assertEquals(ReplacementState.NotCounted, s.replacements.state("syllabus-3"))
+        assertEquals(listOf("Midterm exam 1", "Midterm exam 2"), s.replacements!!.statusOf("syllabus-3")!!.instead.map { it.name })
+        assertEquals(70.0, s.totalEarned, 1e-9)
+        assertNull(gradeCapNote(s))
+        // Nothing failed, the first one missed: the retake stands in for the missed one.
+        val missed = splitSummary(item("Midterm 2", 40.0, 45.0), item("Retake exam", 60.0, 90.0))
+        assertEquals(setOf("syllabus-2-1"), missed.replacements!!.replacedBy.keys)
+        assertEquals(40.0 + 30.0, missed.totalEarned, 1e-9)
+    }
+
+    @Test fun theCardSaysWhenAResultCountsOnlyUpToAShare() {
+        val retake = GradeComponent("r", "Midterm retake", "exam", replaces = listOf("m"), replaceRule = ReplaceRule.IfFailed, maxPercent = 60.0)
+        val s = summary(listOf(item("Midterm", 30.0), item("Midterm retake", 90.0)), listOf(quizzes, midterm, retake))
+        assertEquals("Midterm retake counts up to 60%", gradeCapNote(s))
+    }
 }

@@ -52,13 +52,13 @@ private val TextStart = 64.dp
 
 /**
  * One assessment as a row of the assessments card: the date as plain text in a column on the left,
- * the name and what it counts in, and the score in its grade's colour. Tapping the row opens the
- * full sheet; tapping the score (or "Not graded yet") opens a quick score editor under it.
+ * the name and what it counts in, and the score. A single assessment shows its points only, never a
+ * grade or a grade's colour. Tapping the row opens the full sheet; tapping the score (or "Not graded
+ * yet") opens a quick score editor under it.
  */
 @Composable
 internal fun AssessmentRow(
     item: AssessmentItem,
-    gradingScale: List<GradingScaleTier>,
     weighted: Boolean,
     onUpdate: ((AssessmentItem) -> AssessmentItem) -> Unit,
     onEdit: () -> Unit,
@@ -72,12 +72,11 @@ internal fun AssessmentRow(
     val c = Vectra.colors
     var editing by remember { mutableStateOf(false) }
     val completed = item.isScored
-    val percent = item.earnedPoints / (if (item.maxPoints == 0.0) 1.0 else item.maxPoints) * 100
-    val tones = gradeTone(gradeForPercent(percent, gradingScale), c)
     val details = listOfNotNull(
         when {
             !counted -> if (isPracticeName(item.name)) "Practice, not counted" else "Not counted"
-            component != null -> component
+            // "Homework" in the Homework part says nothing new.
+            component != null -> component.takeUnless { it.trim().equals(item.name.trim(), ignoreCase = true) }
             weighted && item.weightPercent != null -> "${formatNumber(item.weightPercent)}% of grade"
             else -> null
         },
@@ -98,7 +97,7 @@ internal fun AssessmentRow(
             DateColumn(item.date, muted = !counted)
             Column(Modifier.weight(1f)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    VText(item.name, Modifier.weight(1f, fill = false), vtext(TypeScale.Body, Weight.Bold), if (counted) c.textPrimary else c.textSecondary, maxLines = 3)
+                    VText(item.name, Modifier.weight(1f, fill = false), vtext(TypeScale.Body, Weight.Bold), if (counted) c.textPrimary else c.textSecondary)
                     if (item.isMustPass == true) StatusLabel("Must-pass", tone = StatusTone.Red)
                 }
                 if (details.isNotEmpty()) VText(details, Modifier.padding(top = 2.dp), vtext(TypeScale.Caption), if (counted) c.textSecondary else c.textMuted)
@@ -112,7 +111,7 @@ internal fun AssessmentRow(
             if (completed) {
                 VText(
                     buildAnnotatedString {
-                        withStyle(SpanStyle(color = if (counted) tones.text else c.textMuted, fontSize = 17.sp, fontWeight = Weight.Black)) { append(formatScore(item.earnedPoints)) }
+                        withStyle(SpanStyle(color = if (counted) c.textPrimary else c.textMuted, fontSize = 17.sp, fontWeight = Weight.Black)) { append(formatScore(item.earnedPoints)) }
                         withStyle(SpanStyle(color = c.textSecondary, fontSize = 13.sp, fontWeight = Weight.Bold)) { append(" / ${formatScore(item.maxPoints)}") }
                     },
                     scoreModifier.semantics { contentDescription = "${item.name}: ${formatScore(item.earnedPoints)} of ${formatScore(item.maxPoints)} points. Edit score" },
@@ -175,7 +174,7 @@ private fun QuickScore(item: AssessmentItem, completed: Boolean, onUpdate: ((Ass
             VButton("Edit details", onEdit, Modifier.offset(x = (-8).dp), ButtonVariant.Ghost, ButtonSize.Sm, icon = RemixIcons.PencilLine)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (completed) {
-                    VButton("Not graded yet", { onUpdate { it.copy(isCompleted = false) }; onDone() }, variant = ButtonVariant.Ghost, size = ButtonSize.Sm)
+                    VButton("Clear score", { onUpdate { it.copy(isCompleted = false) }; onDone() }, variant = ButtonVariant.Ghost, size = ButtonSize.Sm)
                 }
                 VButton("Done", onDone, size = ButtonSize.Sm)
             }

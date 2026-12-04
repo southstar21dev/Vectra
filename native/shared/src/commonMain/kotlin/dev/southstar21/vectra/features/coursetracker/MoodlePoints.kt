@@ -62,6 +62,6 @@ internal fun withMoodleGrades(tracker: CourseTracker, grades: List<ImportedGrade
     }
     val assessments = kept + added
     val weighted = points.useWeightedCategories || (assessments.isNotEmpty() && assessments.all { it.isFromMoodle })
-    val next = points.copy(assessments = assessments, useWeightedCategories = weighted)
+    val next = points.copy(assessments = assessments, useWeightedCategories = weighted).withSplitParts()
     return if (next == points) tracker else tracker.copy(points = next)
 }

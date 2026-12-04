@@ -54,7 +54,7 @@ internal fun splitCombinedParts(
     if (kept.size == components.size && splits.values.all { it == null }) return components
     return kept.flatMap { c ->
         val parts = splits[c.id] ?: listOf(c)
-        // A replacement for a split part stands in for every piece of it.
+        // A replacement for a split part names every piece of it; GradeReplacements.kt settles which it takes over.
         parts.map { p -> p.copy(replaces = p.replaces.flatMap { id -> splits[id]?.map { it.id } ?: listOf(id) }) }
     }
 }
