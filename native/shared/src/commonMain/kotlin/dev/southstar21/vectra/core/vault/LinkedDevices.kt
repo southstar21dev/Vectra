@@ -48,6 +48,8 @@ internal class LinkedDevices(
     private val kv: KeyValueStore,
     private val platform: DeviceLinking,
     private val push: PushRegistrar = NoPush,
+    /** Drops this device's copy of the account's vault key (a removed device keeps nothing). */
+    private val forgetVaultKey: suspend (uid: String) -> Unit = {},
     private val nowMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) : SessionListener {
     private val records get() = pb.collection("devices")
@@ -72,20 +74,40 @@ internal class LinkedDevices(
             return true
         }
         try {
-            if (nowMs() - stored.second < CheckMs) {
-                records.getOne(stored.first)
+            if (nowMs() - stored.checkedAt < CheckMs) {
+                records.getOne(stored.id)
+                if (stored.carried) kv.set(key(uid), "${stored.id}|${stored.checkedAt}")
             } else {
-                records.update(stored.first, JsonObject(mapOf("last_seen" to JsonPrimitive(Instant.fromEpochMilliseconds(nowMs()).toString()))))
-                kv.set(key(uid), "${stored.first}|${nowMs()}")
+                records.update(stored.id, JsonObject(mapOf("last_seen" to JsonPrimitive(Instant.fromEpochMilliseconds(nowMs()).toString()))))
+                kv.set(key(uid), "${stored.id}|${nowMs()}")
             }
         } catch (e: PocketBaseException) {
-            if (e.status != 404) return true
-            // Removed on another device: this one keeps nothing of the account.
+            if (e.status != 404 || !isGone(uid, stored.id)) return true
+            if (stored.carried) {
+                // Removed while this device was signed out: the new sign-in makes it a new device,
+                // without the account's key, rather than signing it straight out again.
+                forgetVaultKey(uid)
+                kv.set(key(uid), null)
+                register(uid)
+                return true
+            }
+            // Removed on another device: this one keeps nothing of the account, but uploads what it can first.
+            auth.flushPendingWrites()
             auth.signOut()
             return false
         }
         true
     }
+
+    /**
+     * A 404 alone does not prove the row is gone: a proxy answers 404 during a deploy, and a session
+     * the server no longer accepts is served as a guest, which cannot see the row either. It is gone
+     * when the session still refreshes and the account's own list of devices lacks it.
+     */
+    private suspend fun isGone(uid: String, id: String): Boolean = runSuspendCatching {
+        auth.refreshToken() != null &&
+            records.getFullList(filter = "user = ${pbString(uid)}").none { it.string("id") == id }
+    }.getOrDefault(false)
 
     private suspend fun register(uid: String) {
         val record = records.create(
@@ -106,7 +128,7 @@ internal class LinkedDevices(
 
     suspend fun refresh(): List<LinkedDevice> {
         val uid = auth.currentProfile()?.id?.ifEmpty { null } ?: return emptyList()
-        val mine = kv.get(key(uid))?.let { parseStored(it) }?.first
+        val mine = kv.get(key(uid))?.let { parseStored(it) }?.id
         val list = records.getFullList(filter = "user = ${pbString(uid)}", sort = "-last_seen").map { row ->
             val id = row.string("id").orEmpty()
             LinkedDevice(
@@ -129,7 +151,7 @@ internal class LinkedDevices(
      */
     suspend fun setNeedsLink(needs: Boolean) {
         val uid = auth.currentProfile()?.id?.ifEmpty { null } ?: return
-        val id = kv.get(key(uid))?.let { parseStored(it) }?.first ?: return
+        val id = kv.get(key(uid))?.let { parseStored(it) }?.id ?: return
         if (kv.get(needsKey(uid)) == needs.toString()) return
         records.update(id, JsonObject(mapOf("needs_link" to JsonPrimitive(needs))))
         kv.set(needsKey(uid), needs.toString())
@@ -142,7 +164,7 @@ internal class LinkedDevices(
     suspend fun syncPush() {
         if (!push.isConfigured) return
         val uid = auth.currentProfile()?.id?.ifEmpty { null } ?: return
-        val id = kv.get(key(uid))?.let { parseStored(it) }?.first ?: return
+        val id = kv.get(key(uid))?.let { parseStored(it) }?.id ?: return
         val token = push.token() ?: return
         val sent = "$id|${token.kind}|${token.topic.orEmpty()}|${token.token}"
         if (kv.get(pushKey(uid)) == sent) return
@@ -161,7 +183,7 @@ internal class LinkedDevices(
     /** This device's row id, once it has registered. */
     suspend fun thisDeviceId(): String? {
         val uid = auth.currentProfile()?.id?.ifEmpty { null } ?: return null
-        return kv.get(key(uid))?.let { parseStored(it) }?.first
+        return kv.get(key(uid))?.let { parseStored(it) }?.id
     }
 
     /** Removes another device: it signs out the next time it opens or comes back to the foreground. */
@@ -173,12 +195,21 @@ internal class LinkedDevices(
     /** An explicit sign-out takes this device off the list; signing in again adds it back. */
     override suspend fun beforeSignOut() {
         val uid = auth.currentProfile()?.id?.ifEmpty { null } ?: return
-        val id = kv.get(key(uid))?.let { parseStored(it) }?.first ?: return
+        val id = kv.get(key(uid))?.let { parseStored(it) }?.id ?: return
         runSuspendCatching { records.delete(id) }
     }
 
     override suspend fun onSessionCleared() {
         _devices.value = null
+    }
+
+    /**
+     * The session lapsed, so the row id stays for the next sign-in (no second row for this
+     * device), marked as carried over: the row may be removed before then.
+     */
+    override suspend fun onSessionKept(userId: String) {
+        val stored = kv.get(key(userId))?.let { parseStored(it) } ?: return
+        kv.set(key(userId), "${stored.id}|${stored.checkedAt}|$CarriedMark")
     }
 
     private companion object {
@@ -196,9 +227,15 @@ private fun needsKey(uid: String) = "${UserKeys.DEVICE_ID}_needs_$uid"
 /** The push address last sent for this device. */
 private fun pushKey(uid: String) = "${UserKeys.DEVICE_ID}_push_$uid"
 
-private fun parseStored(value: String): Pair<String, Long>? {
-    val id = value.substringBefore('|').ifBlank { return null }
-    return id to (value.substringAfter('|', "0").toLongOrNull() ?: 0L)
+/** This device's row id, when it last checked in, and whether the id outlived a lapsed session. */
+private data class StoredDevice(val id: String, val checkedAt: Long, val carried: Boolean)
+
+private const val CarriedMark = "kept"
+
+private fun parseStored(value: String): StoredDevice? {
+    val parts = value.split('|')
+    val id = parts[0].ifBlank { return null }
+    return StoredDevice(id, parts.getOrNull(1)?.toLongOrNull() ?: 0L, parts.getOrNull(2) == CarriedMark)
 }
 
 private fun parseStamp(stamp: String): Instant? =

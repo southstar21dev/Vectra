@@ -197,6 +197,9 @@ internal class ScheduleRepository(
     suspend fun clearNeptunEvents() = neptun.clearNeptunEvents()
     suspend fun importNeptunEvents(events: List<NeptunSyncEvent>) = neptun.importNeptunEvents(events)
     suspend fun runSync(url: String, isAutoSync: Boolean = false): String? = neptun.runSync(url, isAutoSync)
+    /** Whether this device holds the account's key, so it can open the Neptun link. */
+    val vaultState: StateFlow<VaultState> = links.vaultState
+
     suspend fun savedNeptunUrl(): String = neptun.savedNeptunUrl()
     suspend fun saveNeptunUrl(url: String, claimFirstSync: Boolean = false) = neptun.saveNeptunUrl(url, claimFirstSync)
     suspend fun verifyNeptunLink(url: String): Boolean = neptun.verifyNeptunLink(url)

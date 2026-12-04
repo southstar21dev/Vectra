@@ -147,7 +147,9 @@ class VaultCryptoTest {
         assertNull(VaultCrypto.open(key, sealed, "u:moodle"))
         assertNull(VaultCrypto.open(key, sealed, "other:neptun"))
         assertNull(VaultCrypto.open(key, "vc3:abc", "u:neptun"))
-        assertNull(VaultCrypto.open(key, sealed.dropLast(2) + "AA", "u:neptun"))
+        // One bit of the ciphertext flipped (rewriting base64 text could leave the bytes as they were).
+        val tampered = unb64(sealed.removePrefix(E2ePrefix))!!.also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() }
+        assertNull(VaultCrypto.open(key, E2ePrefix + b64(tampered), "u:neptun"))
     }
 
     @Test fun sealingTwiceGivesDifferentText() = runTest {

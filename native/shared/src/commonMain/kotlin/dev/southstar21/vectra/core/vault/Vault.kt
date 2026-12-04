@@ -130,6 +130,13 @@ internal class Vault(
         true
     }
 
+    /** Drops this device's copy of [uid]'s key: it was removed from the account's devices. */
+    suspend fun forget(uid: String) = lock.withLock {
+        kv.set(vaultStorageKey(uid), null)
+        if (memo?.first == uid) memo = null
+        if (localKeyId.value?.first == uid) localKeyId.value = uid to null
+    }
+
     /**
      * Starts over with a new key when no linked device is left. Links sealed with the old key can
      * no longer be opened, so they are cleared and must be linked again from their source. The
@@ -149,16 +156,15 @@ internal class Vault(
     }
 
     /** Seals [plain] for [field] of the signed-in account. */
-    suspend fun seal(field: String, plain: String): String = VaultCrypto.seal(ensureKey(), plain, aad(field))
+    suspend fun seal(field: String, plain: String): String = VaultCrypto.seal(ensureKey(), plain, "${uid()}:$field")
 
     /** Opens [sealed] for [field], or null when this device cannot (not linked, or another key). */
     suspend fun open(field: String, sealed: String?): String? {
         if (sealed.isNullOrBlank()) return null
         val key = key() ?: return null
-        return VaultCrypto.open(key, sealed, aad(field))
+        // Tied to the account and the field, so a value can't be moved to another one.
+        return VaultCrypto.open(key, sealed, "${uid()}:$field")
     }
-
-    private fun aad(field: String) = "${uid()}:$field"
 }
 
 /** Where this device keeps [uid]'s vault key (wrapped by the platform's key store). */

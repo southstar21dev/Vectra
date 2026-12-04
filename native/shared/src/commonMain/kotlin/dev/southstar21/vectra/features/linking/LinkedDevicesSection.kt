@@ -31,7 +31,7 @@ import dev.southstar21.vectra.core.designsystem.icons.RemixIcons
 import dev.southstar21.vectra.core.designsystem.theme.TypeScale
 import dev.southstar21.vectra.core.designsystem.theme.Vectra
 import dev.southstar21.vectra.core.designsystem.theme.vtext
-import dev.southstar21.vectra.core.time.formatLocalDate
+import dev.southstar21.vectra.core.time.monthName
 import dev.southstar21.vectra.core.util.runSuspendCatching
 import dev.southstar21.vectra.core.vault.LinkedDevice
 import dev.southstar21.vectra.core.vault.VaultState
@@ -40,8 +40,12 @@ import dev.southstar21.vectra.features.settings.StampTilt
 import dev.southstar21.vectra.navigation.LinkSheet
 import dev.southstar21.vectra.navigation.LocalNavigator
 import kotlinx.coroutines.launch
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.number
+import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Instant
 
 /** Settings, Linked devices (PR_04): the account's devices, linking a new one and removing one. */
 @Composable
@@ -123,17 +127,24 @@ private fun deviceIcon(platform: String): ImageVector = when (platform) {
     else -> RemixIcons.SmartphoneLine
 }
 
+/** `3 December`, with the year when it isn't this one, on this device's calendar. */
+internal fun namedDate(at: Instant, now: Instant, zone: TimeZone = TimeZone.currentSystemDefault()): String {
+    val date = at.toLocalDateTime(zone).date
+    val year = if (date.year != now.toLocalDateTime(zone).year) " ${date.year}" else ""
+    return "${date.day} ${monthName(date.month.number)}$year"
+}
+
 private fun deviceSubtitle(d: LinkedDevice): String {
     val now = Clock.System.now()
     val seen = d.lastSeen
     return when {
-        d.isThis -> d.created?.let { "This device, since ${formatLocalDate(it.toString())}" } ?: "This device"
+        d.isThis -> d.created?.let { "This device, since ${namedDate(it, now)}" } ?: "This device"
         d.needsLink -> "Waiting for its links"
         seen == null -> "Linked"
         now - seen < 1.days -> "Used today"
         now - seen < 2.days -> "Used yesterday"
         now - seen < 14.days -> "Last used ${(now - seen).inWholeDays} days ago"
-        else -> "Last used ${formatLocalDate(seen.toString())}"
+        else -> "Last used ${namedDate(seen, now)}"
     }
 }
 

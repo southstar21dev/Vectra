@@ -158,8 +158,14 @@ abstract class AppGraph {
 
     @SingleIn(AppScope::class)
     @Provides
-    internal fun provideLinkedDevices(pb: PocketBaseClient, auth: AuthRepository, kv: KeyValueStore, linking: DeviceLinking, push: PushRegistrar): LinkedDevices =
-        LinkedDevices(pb, auth, kv, linking, push)
+    internal fun provideLinkedDevices(
+        pb: PocketBaseClient,
+        auth: AuthRepository,
+        kv: KeyValueStore,
+        linking: DeviceLinking,
+        push: PushRegistrar,
+        vault: Vault,
+    ): LinkedDevices = LinkedDevices(pb, auth, kv, linking, push, forgetVaultKey = vault::forget)
 
     @SingleIn(AppScope::class)
     @Provides

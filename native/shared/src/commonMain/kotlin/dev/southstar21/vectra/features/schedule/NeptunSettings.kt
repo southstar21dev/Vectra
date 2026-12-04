@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import dev.southstar21.vectra.core.auth.AuthRepository
+import dev.southstar21.vectra.core.designsystem.components.SettingsLink
 import dev.southstar21.vectra.core.designsystem.components.SettingsRow
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
@@ -46,6 +47,9 @@ import dev.southstar21.vectra.core.designsystem.components.VIcon
 import dev.southstar21.vectra.core.designsystem.components.VInput
 import dev.southstar21.vectra.core.designsystem.components.VText
 import dev.southstar21.vectra.core.designsystem.icons.RemixIcons
+import dev.southstar21.vectra.core.vault.VaultState
+import dev.southstar21.vectra.navigation.LinkSheet
+import dev.southstar21.vectra.navigation.LocalNavigator
 import dev.southstar21.vectra.core.designsystem.theme.TypeScale
 import dev.southstar21.vectra.core.designsystem.theme.Tracking
 import dev.southstar21.vectra.core.designsystem.theme.Vectra
@@ -123,7 +127,7 @@ private suspend fun linkProblem(repo: ScheduleRepository, link: String): Pair<St
         checked.getOrNull() == true -> null
         checked.isSuccess -> "That isn't a Neptun calendar" to "The link opened, but it has no classes in it. Copy the link from Neptun's calendar export."
         checked.exceptionOrNull()?.message == NEPTUN_NOT_A_CALENDAR ->
-            "That isn't a Neptun calendar" to "The link opened, but it isn't a calendar. Copy the link from Neptun's calendar export."
+            "That link didn't give a calendar" to "Neptun may be under maintenance, or the link is wrong. Try again later, or copy the link from Neptun's calendar export."
         else -> "Couldn't load a calendar from that link" to "Check the link and your connection, then try again. Nothing was saved."
     }
 }
@@ -165,6 +169,8 @@ internal fun NeptunSettings(repo: ScheduleRepository, auth: AuthRepository) {
     val profile by auth.profile.collectAsStateWithLifecycle()
     val status by repo.neptunSyncStatus.collectAsStateWithLifecycle()
     val syncError by repo.neptunSyncError.collectAsStateWithLifecycle()
+    val vault by repo.vaultState.collectAsStateWithLifecycle()
+    val navigator = LocalNavigator.current
 
     var urlInput by remember { mutableStateOf("") }
     var savedUrl by remember { mutableStateOf("") }
@@ -238,6 +244,11 @@ internal fun NeptunSettings(repo: ScheduleRepository, auth: AuthRepository) {
         if (savedUrl.isNotEmpty()) {
             // Removing it lives in the Danger zone, with clearing the classes.
             SettingsRow(RemixIcons.Link, "Calendar link", "Connected, stored encrypted", titleStyle = RowTitle)
+        } else if (profile?.hasNeptunLink == true && vault is VaultState.Locked) {
+            // The account has a link this device can't open yet: linking the device brings it over.
+            SettingsRow(RemixIcons.LockLine, "Calendar link", "Linked on another device. Link this one to open it here.", titleStyle = RowTitle) {
+                SettingsLink("Link", { navigator.linkSheet = LinkSheet.BringLinks })
+            }
         } else {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column {

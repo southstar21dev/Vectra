@@ -14,6 +14,7 @@ import dev.southstar21.vectra.core.designsystem.components.SettingsRow
 import dev.southstar21.vectra.core.designsystem.icons.RemixIcons
 import dev.southstar21.vectra.core.designsystem.theme.Vectra
 import dev.southstar21.vectra.core.util.runSuspendCatching
+import dev.southstar21.vectra.core.vault.VaultState
 
 /**
  * The schedule's rows for the Settings Danger zone: unlinking Neptun and clearing every class.
@@ -30,12 +31,19 @@ private fun RemoveNeptunLinkRow(repo: ScheduleRepository, auth: AuthRepository) 
     val toaster = LocalToaster.current
     val profile by auth.profile.collectAsStateWithLifecycle()
     val linked = profile?.hasNeptunLink == true
+    val vault by repo.vaultState.collectAsStateWithLifecycle()
+    // The link is the account's: removing it here also removes it where it can be opened.
+    val elsewhere = linked && vault is VaultState.Locked
     var confirm by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     SettingsRow(
         RemixIcons.LinkUnlinkM,
         "Remove Neptun link",
-        if (linked) "Stops syncing and removes the classes it imported" else "Nothing linked yet",
+        when {
+            elsewhere -> "Linked on another device. Removing it stops the sync on all your devices"
+            linked -> "Stops syncing on all your devices and removes the classes it imported"
+            else -> "Nothing linked yet"
+        },
         danger = true,
         enabled = linked && !busy,
         onClick = { confirm = true },
@@ -52,7 +60,8 @@ private fun RemoveNeptunLinkRow(repo: ScheduleRepository, auth: AuthRepository) 
             busy = false
         },
         title = "Remove the Neptun link?",
-        description = "Vectra stops syncing your timetable and removes the classes it imported. Classes you added yourself stay. You can link Neptun again any time.",
+        description = (if (elsewhere) "This device can't open the link, but removing it here removes it from your account. " else "") +
+            "Vectra stops syncing your timetable on all your devices and removes the classes it imported. Classes you added yourself stay. You can link Neptun again any time.",
         confirmText = "Remove",
         cancelText = "Cancel",
     )
@@ -88,7 +97,7 @@ private fun ClearClassesRow(repo: ScheduleRepository) {
             clearing = false
         },
         title = "Clear all classes?",
-        description = "This deletes every class in your schedule, including the ones synced from Neptun, and disconnects the Neptun link. Work shifts and tasks stay. This can't be undone.",
+        description = "This deletes every class in your schedule, including the ones synced from Neptun, and disconnects the Neptun link on all your devices. Work shifts and tasks stay. This can't be undone.",
         confirmText = "Clear all",
         cancelText = "Cancel",
     )

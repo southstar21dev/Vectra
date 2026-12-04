@@ -13,6 +13,7 @@ import dev.southstar21.vectra.core.platform.PlainSecretCipher
 import dev.southstar21.vectra.core.platform.PushRegistrar
 import dev.southstar21.vectra.core.platform.PushToken
 import dev.southstar21.vectra.features.coursetracker.FakeDataStore
+import dev.southstar21.vectra.features.linking.namedDate
 import dev.southstar21.vectra.navigation.DeepLinks
 import dev.southstar21.vectra.navigation.LinkSheet
 import io.ktor.client.HttpClient
@@ -36,11 +37,13 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.datetime.TimeZone
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 private const val Uid = "user-1"
 
@@ -48,6 +51,10 @@ private const val Uid = "user-1"
 private class DevicesServer {
     val rows = mutableMapOf<String, MutableMap<String, JsonElement>>()
     val pushCalls = mutableListOf<Pair<String, JsonObject>>()
+    /** A proxy in front of the server answering 404 to row lookups (a deploy). */
+    var proxyNotFound = false
+    /** The session is no longer accepted: refreshing it fails. */
+    var sessionDead = false
     private var next = 0
     private val lock = Mutex()
 
@@ -58,6 +65,10 @@ private class DevicesServer {
         val path = req.url.encodedPath
         lock.withLock {
             when {
+                path == "/api/collections/users/auth-refresh" ->
+                    if (sessionDead) respond("{\"message\":\"invalid\"}", HttpStatusCode.Unauthorized)
+                    else json(JsonObject(mapOf("token" to JsonPrimitive("tok2"), "record" to JsonObject(mapOf("id" to JsonPrimitive(Uid))))).toString())
+                proxyNotFound && path.startsWith("/api/collections/devices/records/") -> respond("<html>Not Found</html>", HttpStatusCode.NotFound)
                 path == "/api/collections/devices/records" && req.method == HttpMethod.Post -> {
                     val id = "dev${next++}"
                     rows[id] = (body(req) + ("id" to JsonPrimitive(id))).toMutableMap()
@@ -94,7 +105,17 @@ private class FakePush(var current: PushToken?) : PushRegistrar {
     override suspend fun token(): PushToken? = current
 }
 
-private fun withDevices(push: PushRegistrar, test: suspend (DevicesServer, LinkedDevices) -> Unit) = runTest {
+private fun withDevices(
+    push: PushRegistrar,
+    forgotKeys: MutableList<String> = mutableListOf(),
+    test: suspend (DevicesServer, LinkedDevices) -> Unit,
+) = withDevicesAndAuth(push, forgotKeys) { server, devices, _ -> test(server, devices) }
+
+private fun withDevicesAndAuth(
+    push: PushRegistrar,
+    forgotKeys: MutableList<String> = mutableListOf(),
+    test: suspend (DevicesServer, LinkedDevices, AuthRepository) -> Unit,
+) = runTest {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     try {
         val server = DevicesServer()
@@ -103,7 +124,7 @@ private fun withDevices(push: PushRegistrar, test: suspend (DevicesServer, Linke
         val pb = PocketBaseClient(createHttpClient(HttpClient(server.engine())), "https://pb.test", store)
         val auth = AuthRepository(pb, store, kv, scope, lazyOf(emptyList()))
         store.save(AuthState("tok", JsonObject(mapOf("id" to JsonPrimitive(Uid)))))
-        test(server, LinkedDevices(pb, auth, kv, NoDeviceLinking, push))
+        test(server, LinkedDevices(pb, auth, kv, NoDeviceLinking, push, forgetVaultKey = { forgotKeys += it }), auth)
     } finally {
         scope.cancel()
     }
@@ -122,6 +143,47 @@ class LinkedDevicesTest {
         assertTrue(devices.checkIn())
         server.rows.clear()
         assertFalse(devices.checkIn())
+    }
+
+    @Test fun aNotFoundFromAProxyOrADeadSessionDoesNotSignOut() = withDevicesAndAuth(FakePush(null)) { server, devices, auth ->
+        assertTrue(devices.checkIn())
+        server.proxyNotFound = true
+        assertTrue(devices.checkIn())
+        server.proxyNotFound = false
+        // A session the server no longer accepts sees no rows: the watchdog ends it, not this.
+        server.rows.clear()
+        server.sessionDead = true
+        assertTrue(devices.checkIn())
+        assertEquals(Uid, auth.userId)
+    }
+
+    @Test fun aRowRemovedWhileSignedOutMakesTheNextSignInANewDevice() {
+        val forgot = mutableListOf<String>()
+        withDevicesAndAuth(FakePush(null), forgot) { server, devices, auth ->
+            assertTrue(devices.checkIn())
+            val old = devices.thisDeviceId()
+            // The session lapsed (id kept), then the row was removed on another device.
+            devices.onSessionKept(Uid)
+            server.rows.clear()
+            assertTrue(devices.checkIn())
+            assertEquals(Uid, auth.userId)
+            assertEquals(listOf(Uid), forgot)
+            val new = devices.thisDeviceId()
+            assertTrue(new != null && new != old)
+            assertEquals(setOf(new), server.rows.keys)
+            // Its new row is not carried over any more: removing it now signs out.
+            server.rows.clear()
+            assertFalse(devices.checkIn())
+        }
+    }
+
+    @Test fun aKeptRowThatStillExistsIsUsedAgain() = withDevices(FakePush(null)) { server, devices ->
+        devices.checkIn()
+        val id = devices.thisDeviceId()
+        devices.onSessionKept(Uid)
+        assertTrue(devices.checkIn())
+        assertEquals(id, devices.thisDeviceId())
+        assertEquals(1, server.rows.size)
     }
 
     @Test fun needsLinkIsWrittenOnceAndReadBack() = withDevices(FakePush(null)) { server, devices ->
@@ -168,6 +230,16 @@ class LinkedDevicesTest {
             assertEquals(listOf("one", "two"), server.pushCalls.map { (it.second["token"] as JsonPrimitive).content })
             assertNull(server.pushCalls.last().second["topic"])
         }
+    }
+}
+
+class LinkedDeviceDateTest {
+    @Test fun datesNameTheMonthAndAddTheYearOnlyWhenItDiffers() {
+        val now = Instant.parse("2026-12-04T10:00:00Z")
+        assertEquals("3 December", namedDate(Instant.parse("2026-12-03T09:00:00Z"), now, TimeZone.UTC))
+        assertEquals("28 November 2025", namedDate(Instant.parse("2025-11-28T09:00:00Z"), now, TimeZone.UTC))
+        // Late evening UTC is already the next day in Budapest.
+        assertEquals("4 December", namedDate(Instant.parse("2026-12-03T23:30:00Z"), now, TimeZone.of("Europe/Budapest")))
     }
 }
 

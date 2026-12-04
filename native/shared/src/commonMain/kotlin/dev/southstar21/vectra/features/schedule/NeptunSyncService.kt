@@ -418,6 +418,6 @@ internal fun neptunSaveProblem(e: Throwable): String = when {
     else -> "Check your connection and try again."
 }
 
-/** The link answered, but not with a calendar: a wrong link rather than Neptun being down. */
+/** The link answered, but not with a calendar: a wrong link, or Neptun showing a maintenance or sign-in page. */
 internal const val NEPTUN_NOT_A_CALENDAR =
-    "That link opened, but it isn't a calendar. Copy the calendar link from Neptun's calendar export and try again."
+    "That link didn't give a calendar. Neptun may be under maintenance, or the link is wrong. Try again later, or copy the link from Neptun's calendar export."

@@ -35,6 +35,12 @@ internal interface SessionListener {
     suspend fun onSessionCleared() {}
 
     /**
+     * After [onSessionCleared] when the session ended without the user signing out: [userId]'s
+     * kept keys (offline queue, vault key, device row) wait for that account's next sign-in.
+     */
+    suspend fun onSessionKept(userId: String) {}
+
+    /**
      * Uploads writes that only this device holds, before an explicit sign-out deletes them.
      * True when none are left behind.
      */
@@ -300,6 +306,7 @@ class AuthRepository internal constructor(
             kv.set(KEPT_QUEUE_OWNER_KEY, keptFor)
         }
         listeners.value.forEach { runSuspendCatching { it.onSessionCleared() } }
+        keptFor?.let { uid -> listeners.value.forEach { runSuspendCatching { it.onSessionKept(uid) } } }
         true
     }
 

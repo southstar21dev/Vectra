@@ -51,6 +51,7 @@ import dev.southstar21.vectra.core.designsystem.components.LocalToaster
 import dev.southstar21.vectra.core.designsystem.components.SettingsLink
 import dev.southstar21.vectra.core.designsystem.components.SheetSize
 import dev.southstar21.vectra.core.designsystem.components.ThinkingOrb
+import dev.southstar21.vectra.core.designsystem.components.VBackHandler
 import dev.southstar21.vectra.core.designsystem.components.VButton
 import dev.southstar21.vectra.core.designsystem.components.VDialog
 import dev.southstar21.vectra.core.designsystem.components.VSheet
@@ -180,6 +181,8 @@ private fun BringLinksSheet(graph: AppGraph, navigator: AppNavigator, open: Bool
                         }
                     }
                     BringStep.Code -> {
+                        // System back does what the arrow does: back to the steps, not out of the flow.
+                        VBackHandler(enabled = open) { go(BringStep.Intro, fwd = false) }
                         FlowNav({ go(BringStep.Intro, fwd = false) })
                         FlowEyebrow("New device")
                         FlowTitle("Scan this", "On ${otherName ?: "your other device"}: tap Scan its code, then point it here.")
