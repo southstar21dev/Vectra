@@ -327,6 +327,10 @@ internal fun VSheet(
     val nested = remember(state) { SheetNestedScroll(state, scope, ::release) }
 
     Overlay {
+        // The overlay entry outlives the exit by a frame (it leaves when this call does), and
+        // onExited usually resets what the sheet shows: without this the reset content flashes
+        // up, scrim and all, for that one frame.
+        if (!mounted) return@Overlay
         val c = Vectra.colors
         val density = LocalDensity.current
         BoxWithConstraints(Modifier.fillMaxSize().modalPane(title ?: "Sheet", open) { dismiss() }) {
