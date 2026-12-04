@@ -53,4 +53,16 @@ class MoodleFetchTest {
         assertEquals(listOf(101L, 201L), second.grades.map { it.itemId }.sorted(), "course 2's grades are kept, not dropped")
         assertEquals(first.grades.toSet(), second.grades.toSet())
     }
+
+    @Test fun aPartThatFailsKeepsOnlyTheSameSitesData() = runTest {
+        // The mock's calendar answer is not an object, so deadlines fail on every fetch.
+        val fetcher = MoodleFetcher(TwoCourses().api) { 0L }
+        val deadline = MoodleDeadline(id = 9, courseId = 1, name = "Essay", module = "assign", dueAt = 100, url = "", open = true)
+        val first = fetcher.snapshot(link, null)
+        val kept = fetcher.snapshot(link, first.copy(deadlines = listOf(deadline)))
+        assertEquals(listOf(deadline), kept.deadlines)
+
+        val otherSite = first.copy(siteUrl = "https://old.example", deadlines = listOf(deadline))
+        assertEquals(emptyList(), fetcher.snapshot(link, otherSite).deadlines, "a relink to another site drops the old site's deadlines")
+    }
 }

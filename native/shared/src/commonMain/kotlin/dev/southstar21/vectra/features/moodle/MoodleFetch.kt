@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonObject
 
 /** Reads a student's Moodle through its web services and turns the answers into a [MoodleSnapshot]. */
 internal class MoodleFetcher(private val api: MoodleApi, private val clockMs: () -> Long) {
-    /** Everything for the snapshot; a part that fails keeps what [prev] had. */
+    /** Everything for the snapshot; a part that fails keeps what [prev] had, when [prev] is from the same site. */
     suspend fun snapshot(link: MoodleLink, prev: MoodleSnapshot?): MoodleSnapshot = coroutineScope {
         val site = link.site
         val token = link.token
@@ -30,9 +30,9 @@ internal class MoodleFetcher(private val api: MoodleApi, private val clockMs: ()
             siteName = info.str("sitename")?.let(::stripTags) ?: link.siteName,
             userFullName = info.str("fullname") ?: link.fullName,
             courses = courses,
-            deadlines = deadlines.await() ?: prev?.deadlines.orEmpty(),
-            grades = grades.await() ?: prev?.grades.orEmpty(),
-            announcements = news.await() ?: prev?.announcements.orEmpty(),
+            deadlines = deadlines.await() ?: same?.deadlines.orEmpty(),
+            grades = grades.await() ?: same?.grades.orEmpty(),
+            announcements = news.await() ?: same?.announcements.orEmpty(),
             materials = same?.materials.orEmpty().filterKeys { id -> courses.any { it.id == id } },
             features = features,
             overrides = same?.overrides.orEmpty(),

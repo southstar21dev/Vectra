@@ -11,6 +11,7 @@ import dev.southstar21.vectra.core.util.runSuspendCatching
 import dev.southstar21.vectra.core.vault.Links
 import dev.southstar21.vectra.core.vault.MoodleLink
 import dev.southstar21.vectra.core.vault.VaultState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -88,9 +89,10 @@ internal class MoodleRepository(
         scope.launch { links.vaultState.collect { updateStatus(); if (it is VaultState.Ready) ensureFresh() } }
     }
 
-    private fun updateStatus() {
+    /** With [afterSync], a sync that ended without a result leaves Syncing for that status first. */
+    private fun updateStatus(afterSync: MoodleStatus? = null) {
         val profile = auth.profile.value
-        val current = _status.value
+        val current = _status.value.let { if (it == MoodleStatus.Syncing && afterSync != null) afterSync else it }
         _status.value = when {
             profile?.hasMoodleLink != true -> MoodleStatus.None
             links.vaultState.value is VaultState.Locked -> MoodleStatus.Locked
@@ -143,16 +145,20 @@ internal class MoodleRepository(
             return@withLock false
         }
         val started = writeLock.withLock { generation }
+        val before = _status.value
         _status.value = MoodleStatus.Syncing
-        val fetched = runSuspendCatching { fetcher.snapshot(link, prev) }
+        val fetched = try {
+            runSuspendCatching { fetcher.snapshot(link, prev) }
+        } catch (e: CancellationException) {
+            // The caller went away mid-fetch (a closed sheet): back to how it was, not stuck at Syncing.
+            updateStatus(afterSync = before)
+            throw e
+        }
         writeLock.withLock {
             // Unlinked, linked again or signed out meanwhile: this result belongs to nothing on screen.
             if (generation != started || auth.currentUserId.value != uid) {
                 // Not left at Syncing when the unlink that dropped it failed.
-                if (_status.value == MoodleStatus.Syncing) {
-                    _status.value = MoodleStatus.Ready
-                    updateStatus()
-                }
+                updateStatus(afterSync = MoodleStatus.Ready)
                 return@withLock false
             }
             val fresh = fetched.getOrElse { return@withLock failed(it) }

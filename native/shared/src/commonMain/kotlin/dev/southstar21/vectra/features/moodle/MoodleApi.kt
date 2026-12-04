@@ -248,16 +248,19 @@ internal class MoodleApi(private val http: HttpClient) {
         const val CALLBACK_SCHEME = "moodlemobile"
 
         /**
-         * [url] when it may carry the key: on the linked [site]'s own host, over https (plain http only
-         * for a local test server). A file entry pointing anywhere else never gets the key.
+         * [url] when it may carry the key: on the linked [site]'s own host and port. A site behind a
+         * proxy can hand out plain http file links while it is linked as https: those go over https.
+         * Plain http stays only when the site itself is http (its every call already is). A file
+         * entry pointing anywhere else never gets the key.
          */
         internal fun ownFileUrl(site: String, url: String): String {
-            fun origin(u: String): Pair<String, String> =
-                u.substringBefore("://", "").lowercase() to u.substringAfter("://", "").substringBefore('/').substringBefore('?').substringBefore('#').lowercase()
-            val (scheme, host) = origin(url)
-            val secure = scheme == "https" || (scheme == "http" && host.startsWith("localhost"))
-            if (!secure || host.isEmpty() || origin(site) != scheme to host) throw MoodleException("foreignfile", "That file isn't on your Moodle site.")
-            return url
+            val own = siteOrigin(site)
+            val file = siteOrigin(url)?.takeIf { own != null && it.host == own.host && it.port == own.port }
+            if (own == null || file == null) throw MoodleException("foreignfile", "That file isn't on your Moodle site.")
+            if (file.scheme == own.scheme || file.scheme == "https") return url
+            // Same host and port, on the site's https address.
+            val rest = url.substringAfter("://")
+            return "https://" + authorityOf(site) + rest.substring(authorityOf(url).length)
         }
     }
 }
@@ -271,32 +274,6 @@ private fun badCallback(message: String): Nothing = throw MoodleException("nolog
 private suspend fun md5Hex(text: String): String =
     CryptographyProvider.Default.get(MD5).hasher().hash(text.encodeToByteArray())
         .joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
-
-/**
- * `moodle.example.edu/` → `https://moodle.example.edu`; null when it cannot be an address. The
- * scheme is read in any case, and `http://` becomes `https://` (apps may not use plain http, and
- * Moodle sites answer on https), except for a local test server.
- */
-internal fun normalizeSiteUrl(address: String): String? {
-    var text = address.trim().trimEnd('/')
-    if (text.isEmpty() || text.any { it.isWhitespace() }) return null
-    val rest = text.substringAfter("://")
-    text = when (text.substringBefore("://", "").lowercase()) {
-        "" -> "https://$text"
-        "https" -> "https://$rest"
-        "http" -> if (rest.startsWith("localhost")) "http://$rest" else "https://$rest"
-        else -> return null
-    }
-    // A link to a page inside the site still means the site (the slash lets a bare `/my` match too).
-    text = "$text/"
-    for (marker in listOf("/login/", "/my/", "/course/", "/mod/", "/user/", "/admin/", "/index.php", "/?")) {
-        val at = text.indexOf(marker, startIndex = text.indexOf("://") + 3)
-        if (at > 0) text = text.substring(0, at)
-    }
-    val host = text.substringAfter("://").substringBefore('/')
-    if (!host.contains('.') && !host.startsWith("localhost")) return null
-    return text.trimEnd('/')
-}
 
 /** Moodle's HTML (announcements, site names) as plain text. */
 internal fun stripTags(html: String): String = html

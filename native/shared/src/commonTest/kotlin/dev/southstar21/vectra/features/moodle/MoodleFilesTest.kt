@@ -79,7 +79,7 @@ class MoodleFilesTest {
 
     @Test fun theKeyOnlyGoesToTheLinkedSiteOverHttps() = runTest {
         val seen = mutableListOf<String>()
-        for (url in listOf("http://m.test/f.pptx", "https://evil.test/f.pptx", "https://m.test@evil.test/f.pptx", "https://m.test.evil.test/f.pptx", "f.pptx")) {
+        for (url in listOf("https://evil.test/f.pptx", "http://localhost.evil.test/f.pptx", "https://m.test:8443/f.pptx", "https://m.test@evil.test/f.pptx", "https://m.test.evil.test/f.pptx", "f.pptx")) {
             val e = assertFailsWith<MoodleException>(url) {
                 api(body = ByteArray(10), seen = seen).download("https://m.test", url, "key123", 1_000)
             }
@@ -88,6 +88,19 @@ class MoodleFilesTest {
         assertTrue(seen.isEmpty(), "nothing was requested with the key")
         assertEquals("https://M.test/f.pptx", MoodleApi.ownFileUrl("https://m.test/moodle", "https://M.test/f.pptx"))
         assertEquals("http://localhost:8080/f", MoodleApi.ownFileUrl("http://localhost:8080", "http://localhost:8080/f"))
+    }
+
+    @Test fun aFileLinkWrittenDifferentlyForTheSameSiteStillOpens() {
+        // A site behind a proxy hands out http links: the key still only goes over https.
+        assertEquals("https://m.test/pluginfile.php/f", MoodleApi.ownFileUrl("https://m.test", "http://m.test/pluginfile.php/f"))
+        assertEquals("https://m.test/f", MoodleApi.ownFileUrl("https://m.test", "http://m.test:80/f"))
+        assertEquals("https://m.test:443/f", MoodleApi.ownFileUrl("https://m.test", "https://m.test:443/f"))
+        assertEquals("https://m.test./f", MoodleApi.ownFileUrl("https://m.test", "https://m.test./f"))
+        // A site that is plain http already sends the key that way on every call.
+        assertEquals("http://m.test/f", MoodleApi.ownFileUrl("http://m.test", "http://m.test/f"))
+        for (url in listOf("http://localhost@evil.test/f", "http://evil.test/f", "https://m.test:80/f")) {
+            assertEquals("foreignfile", assertFailsWith<MoodleException>(url) { MoodleApi.ownFileUrl("http://localhost", url) }.code)
+        }
     }
 
     @Test fun anInMemoryDownloadStopsAtTheLimit() = runTest {

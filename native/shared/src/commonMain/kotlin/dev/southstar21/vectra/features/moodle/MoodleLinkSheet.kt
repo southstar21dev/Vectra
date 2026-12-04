@@ -44,6 +44,7 @@ import dev.southstar21.vectra.core.designsystem.components.VIcon
 import dev.southstar21.vectra.core.designsystem.components.VInput
 import dev.southstar21.vectra.core.designsystem.components.VSheet
 import dev.southstar21.vectra.core.designsystem.components.VText
+import dev.southstar21.vectra.core.designsystem.components.rememberEdgeFades
 import dev.southstar21.vectra.core.designsystem.icons.RemixIcons
 import dev.southstar21.vectra.core.designsystem.theme.TypeScale
 import dev.southstar21.vectra.core.designsystem.theme.Vectra
@@ -227,8 +228,11 @@ internal fun MoodleLinkSheet(graph: AppGraph, open: Boolean, coursesOnly: Boolea
                 val canGoBack = s == MoodleStep.SignIn || s == MoodleStep.Password || s == MoodleStep.Key
                 if (s != MoodleStep.Done && !coursesOnly) FlowNav(if (canGoBack) ::back else null, s.number, 3) else FlowNav(null)
                 // The form scrolls under the buttons, so the error line and the keyboard never push them out of reach.
+                // Its cut edges fade, so a note cut short by the error line reads as more to scroll, not clipped.
                 val body = Modifier.weight(1f, fill = false)
-                Column(if (s == MoodleStep.Courses) body else body.verticalScroll(rememberScrollState())) {
+                val scroll = rememberScrollState()
+                val fades = rememberEdgeFades({ scroll.value > 0 }, { scroll.value < scroll.maxValue }, scroll, onScrolledChange = null)
+                Column(if (s == MoodleStep.Courses) body else body.then(fades).verticalScroll(scroll)) {
                     when (s) {
                         MoodleStep.Site -> SiteStep(address, site, looking, busy, onAddress = { address = it }, onGo = ::continueFromSite, onKey = { go(MoodleStep.Key) })
                         MoodleStep.SignIn -> SignInStep(site, busy, onKey = { go(MoodleStep.Key) })

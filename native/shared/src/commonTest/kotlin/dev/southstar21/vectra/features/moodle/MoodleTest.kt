@@ -44,6 +44,14 @@ class MoodleSiteUrlTest {
         assertNull(normalizeSiteUrl("ftp://school.moodledemo.net"))
     }
 
+    @Test fun onlyAnExactLocalHostStaysOnPlainHttp() {
+        assertEquals("http://127.0.0.1:8080", normalizeSiteUrl("http://127.0.0.1:8080"))
+        assertEquals("http://[::1]:8080", normalizeSiteUrl("http://[::1]:8080/"))
+        assertEquals("https://localhost.evil.com", normalizeSiteUrl("http://localhost.evil.com"))
+        assertNull(normalizeSiteUrl("http://localhost@evil.com"))
+        assertNull(normalizeSiteUrl("http://localhostevil"))
+    }
+
     @Test fun aLinkToAPageInsideMeansTheSite() {
         assertEquals("https://elearning.example.edu/moodle", normalizeSiteUrl("https://elearning.example.edu/moodle/my/courses.php"))
         assertEquals("https://moodle.example.edu", normalizeSiteUrl("moodle.example.edu/login/index.php"))

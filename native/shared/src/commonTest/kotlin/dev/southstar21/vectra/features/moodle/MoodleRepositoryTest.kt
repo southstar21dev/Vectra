@@ -31,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -235,6 +236,19 @@ class MoodleRepositoryTest {
         }
         assertNull(phone.repo.snapshot.value)
         assertEquals(MoodleStatus.None, phone.repo.status.value)
+    }
+
+    @Test fun aSyncWhoseCallerGoesAwayIsNotLeftSyncing() = scenario { backends, phone ->
+        coroutineScope {
+            backends.hold = CompletableDeferred()
+            val sync = launch { phone.repo.refresh(force = true) }
+            until { backends.held }
+            assertEquals(MoodleStatus.Syncing, phone.repo.status.value)
+            sync.cancel()
+            sync.join()
+        }
+        backends.hold!!.complete(Unit)
+        assertEquals(MoodleStatus.Ready, phone.repo.status.value)
     }
 
     @Test fun choicesMadeDuringASyncAreKept() = scenario { backends, phone ->

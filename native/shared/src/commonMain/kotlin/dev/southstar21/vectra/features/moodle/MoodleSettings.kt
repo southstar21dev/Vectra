@@ -159,12 +159,21 @@ internal fun moodleDangerRows(graph: AppGraph): List<@Composable () -> Unit> = l
     var confirm by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     if (status != MoodleStatus.None) {
-        SettingsRow(RemixIcons.LinkUnlinkM, "Unlink Moodle", "Removes the key from all your devices", danger = true, onClick = { confirm = true })
+        SettingsRow(
+            RemixIcons.LinkUnlinkM,
+            "Unlink Moodle",
+            if (status == MoodleStatus.Locked) "Linked on another device. Unlinking removes it from all your devices" else "Removes the key from all your devices",
+            danger = true,
+            onClick = { confirm = true },
+        )
     }
     VDialog(confirm, { confirm = false }, title = "Unlink Moodle?") {
         DialogHeader {
             DialogTitle("Unlink Moodle?")
-            DialogDescription("Deadlines, grades, files and announcements from Moodle disappear from Vectra on all your devices. Moodle itself is not changed.")
+            DialogDescription(
+                (if (status == MoodleStatus.Locked) "This device can't open the Moodle link, but unlinking here removes it from your account. " else "") +
+                    "Deadlines, grades, files and announcements from Moodle disappear from Vectra on all your devices. Moodle itself is not changed.",
+            )
         }
         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             VButton("Cancel", { confirm = false }, variant = ButtonVariant.Ghost)
