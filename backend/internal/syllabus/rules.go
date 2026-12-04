@@ -11,6 +11,7 @@ package syllabus
 
 import (
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -28,6 +29,23 @@ const (
 
 var kinds = []string{KindExam, KindQuiz, KindHomework, KindProject, KindPresentation, KindParticipation, KindOther}
 
+// When a part that replaces others (a retake, a make-up or a comprehensive
+// exam) counts instead of them.
+const (
+	// ReplaceNone: an ordinary part, it replaces nothing.
+	ReplaceNone = "none"
+	// ReplaceIfFailed: only for students who failed or missed what it
+	// replaces; taken, its result counts instead.
+	ReplaceIfFailed = "ifFailed"
+	// ReplaceIfBetter: open to everyone, the better of the two results counts.
+	ReplaceIfBetter = "ifBetter"
+	// ReplaceAlways: open to everyone, taken, its result counts instead even
+	// when it is lower.
+	ReplaceAlways = "always"
+)
+
+var replaceRules = []string{ReplaceNone, ReplaceIfFailed, ReplaceIfBetter, ReplaceAlways}
+
 // Component is one graded part of the course.
 type Component struct {
 	Name string `json:"name"`
@@ -44,7 +62,24 @@ type Component struct {
 	// Keywords are words the component's items are likely named with on
 	// Moodle ("quiz", "zh", "midterm"), lowercase.
 	Keywords []string `json:"keywords"`
+	// Replaces names the components this one stands in for instead of adding
+	// to them (a retake of the midterm, a comprehensive exam instead of the
+	// midterm and the final); empty for an ordinary part. Its weight and
+	// points are what the syllabus states and never count in the totals.
+	Replaces []string `json:"replaces"`
+	// ReplaceRule says when it counts instead of them (Replace*).
+	ReplaceRule string `json:"replaceRule"`
+	// MaxGrade is the best course grade a student who uses it can get, when
+	// the syllabus caps it ("after a retake, at most a 2").
+	MaxGrade *int `json:"maxGrade"`
+	// MaxPercent is the most its result can count for, in percent of its own
+	// points, when the syllabus caps it.
+	MaxPercent *float64 `json:"maxPercent"`
 }
+
+// IsReplacement tells a retake, make-up or comprehensive exam from an
+// ordinary part.
+func (c Component) IsReplacement() bool { return len(c.Replaces) > 0 }
 
 // Cutoff is the least that earns Grade (2 to 5; 1 is a fail): a percentage
 // of the course, or a number of points, as the syllabus gives it. A cleaned
@@ -112,11 +147,16 @@ func (r Rules) Clean() Rules {
 		if clean.Keywords == nil {
 			clean.Keywords = []string{}
 		}
+		clean.Replaces = c.Replaces
+		clean.ReplaceRule = c.ReplaceRule
+		clean.MaxGrade = c.MaxGrade
+		clean.MaxPercent = percent(c.MaxPercent)
 		out.Components = append(out.Components, clean)
 	}
 	if out.Components == nil {
 		out.Components = []Component{}
 	}
+	cleanReplacements(out.Components)
 	out.GradingScale = cleanScale(r.GradingScale)
 	out.TotalPoints = points(r.TotalPoints)
 	if out.TotalPoints != nil && *out.TotalPoints == 0 {
@@ -128,6 +168,74 @@ func (r Rules) Clean() Rules {
 	}
 	out.MinAttendancePercent = percent(r.MinAttendancePercent)
 	return out
+}
+
+// cleanReplacements keeps what the replacements refer to sound: names that
+// match a component (exactly, or ignoring case and spaces), never itself, and
+// another replacement only when it comes earlier in the list, so a retake of
+// the comprehensive exam works but no loop can form. A replacement keeps no
+// keyword of what it replaces, or it would take their items. Ordinary parts
+// have rule none and no caps.
+func cleanReplacements(cs []Component) {
+	key := func(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
+	index := map[string]int{}
+	for i, c := range cs {
+		if _, ok := index[key(c.Name)]; !ok {
+			index[key(c.Name)] = i
+		}
+	}
+	// Which components replace something at all, before any links are dropped.
+	claims := make([]bool, len(cs))
+	for i, c := range cs {
+		for _, n := range c.Replaces {
+			if j, ok := index[key(n)]; ok && j != i {
+				claims[i] = true
+			}
+		}
+	}
+	for i := range cs {
+		c := &cs[i]
+		var targets []string
+		seen := map[int]bool{}
+		for _, n := range c.Replaces {
+			j, ok := index[key(n)]
+			if !ok || j == i || seen[j] || (claims[j] && j > i) {
+				continue
+			}
+			seen[j] = true
+			targets = append(targets, cs[j].Name)
+		}
+		c.Replaces = targets
+		if len(targets) == 0 {
+			c.Replaces = []string{}
+			c.ReplaceRule = ReplaceNone
+			c.MaxGrade = nil
+			c.MaxPercent = nil
+			continue
+		}
+		if !slices.Contains(replaceRules, c.ReplaceRule) || c.ReplaceRule == ReplaceNone {
+			// Replacing without saying when: a retake is for those who failed.
+			c.ReplaceRule = ReplaceIfFailed
+		}
+		if c.MaxGrade != nil && (*c.MaxGrade < 2 || *c.MaxGrade > 4) {
+			// 5 caps nothing, and a cap below a pass is a misreading.
+			c.MaxGrade = nil
+		}
+		taken := map[string]bool{}
+		for j := range seen {
+			taken[key(cs[j].Name)] = true
+			for _, k := range cs[j].Keywords {
+				taken[k] = true
+			}
+		}
+		own := []string{}
+		for _, k := range c.Keywords {
+			if !taken[k] {
+				own = append(own, k)
+			}
+		}
+		c.Keywords = own
+	}
 }
 
 // cleanScale keeps a scale with all four passing grades in one unit (percent
@@ -203,7 +311,7 @@ func schema() map[string]any {
 				"items": map[string]any{
 					"type":                 "object",
 					"additionalProperties": false,
-					"required":             []string{"name", "kind", "weightPercent", "points", "mustPass", "minPassPercent", "keywords"},
+					"required":             []string{"name", "kind", "weightPercent", "points", "mustPass", "minPassPercent", "keywords", "replaces", "replaceRule", "maxGrade", "maxPercent"},
 					"properties": map[string]any{
 						"name":           map[string]any{"type": "string"},
 						"kind":           map[string]any{"type": "string", "enum": kinds},
@@ -212,6 +320,10 @@ func schema() map[string]any {
 						"mustPass":       map[string]any{"type": "boolean"},
 						"minPassPercent": nullable("number"),
 						"keywords":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+						"replaces":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+						"replaceRule":    map[string]any{"type": "string", "enum": replaceRules},
+						"maxGrade":       nullable("integer"),
+						"maxPercent":     nullable("number"),
 					},
 				},
 			},

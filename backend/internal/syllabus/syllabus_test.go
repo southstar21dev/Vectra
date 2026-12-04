@@ -306,3 +306,49 @@ func TestTheLectureAndSeminarFilesAreReadTogether(t *testing.T) {
 	require.Equal(t, "Seminar.pdf", doc.Parts[1].Name)
 	require.NotEmpty(t, doc.Parts[1].PDF)
 }
+
+func TestAComprehensiveExamReplacesTheMidtermAndTheFinal(t *testing.T) {
+	in := Rules{IsSyllabus: true, Components: []Component{
+		{Name: "Quizzes", Kind: KindQuiz, WeightPercent: ptr(15.0), Keywords: []string{"quiz"}},
+		{Name: "Midterm exam", Kind: KindExam, WeightPercent: ptr(30.0), MustPass: true, Keywords: []string{"midterm"}},
+		{Name: "Final exam", Kind: KindExam, WeightPercent: ptr(35.0), MustPass: true, Keywords: []string{"final"}},
+		{
+			Name: "Comprehensive exam", Kind: KindExam, WeightPercent: ptr(65.0), MustPass: true,
+			Keywords: []string{"comprehensive", "midterm", "final", "Final exam"},
+			Replaces: []string{"midterm EXAM", " Final  exam", "Nowhere", "Comprehensive exam", "Final exam"},
+			ReplaceRule: "sometimes", MaxGrade: ptr(9), MaxPercent: ptr(140.0),
+		},
+	}}
+	out := in.Clean()
+	comp := out.Components[3]
+	require.True(t, comp.IsReplacement())
+	require.Equal(t, []string{"Midterm exam", "Final exam"}, comp.Replaces, "names as the components spell them, no unknown, itself or repeats")
+	require.Equal(t, ReplaceIfFailed, comp.ReplaceRule, "a replacement without a known rule is for those who failed")
+	require.Equal(t, []string{"comprehensive"}, comp.Keywords, "the replaced parts' words stay theirs")
+	require.Nil(t, comp.MaxGrade)
+	require.Nil(t, comp.MaxPercent)
+	for _, c := range out.Components[:3] {
+		require.False(t, c.IsReplacement())
+		require.Equal(t, ReplaceNone, c.ReplaceRule)
+		require.Equal(t, []string{}, c.Replaces)
+	}
+}
+
+func TestReplacementsNeverLoop(t *testing.T) {
+	in := Rules{IsSyllabus: true, Components: []Component{
+		{Name: "Midterm", Kind: KindExam, WeightPercent: ptr(50.0)},
+		{Name: "Retake", Kind: KindExam, Replaces: []string{"Midterm", "Second retake"}, ReplaceRule: ReplaceIfBetter, MaxGrade: ptr(2), MaxPercent: ptr(60.0)},
+		{Name: "Second retake", Kind: KindExam, Replaces: []string{"Retake"}, ReplaceRule: ReplaceAlways},
+		{Name: "Final", Kind: KindExam, WeightPercent: ptr(50.0), Replaces: []string{"Nothing here"}, ReplaceRule: ReplaceAlways, MaxGrade: ptr(3)},
+	}}
+	out := in.Clean()
+	require.Equal(t, []string{"Midterm"}, out.Components[1].Replaces, "a later replacement is not a target")
+	require.Equal(t, ReplaceIfBetter, out.Components[1].ReplaceRule)
+	require.Equal(t, 2, *out.Components[1].MaxGrade)
+	require.Equal(t, 60.0, *out.Components[1].MaxPercent)
+	require.Equal(t, []string{"Retake"}, out.Components[2].Replaces, "a retake of the retake")
+	final := out.Components[3]
+	require.False(t, final.IsReplacement(), "replacing nothing that exists is an ordinary part")
+	require.Equal(t, ReplaceNone, final.ReplaceRule)
+	require.Nil(t, final.MaxGrade)
+}
