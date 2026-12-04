@@ -38,7 +38,7 @@ const (
 
 	// keyVersion changes when the prompt or the schema does, so old answers
 	// are not reused for them.
-	keyVersion = "6"
+	keyVersion = "7"
 )
 
 // Service is the syllabus route's state. A nil reader means the feature is off.
