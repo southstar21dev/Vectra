@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -16,6 +18,7 @@ import (
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tests"
+	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/stretchr/testify/require"
 
 	"vectra/pb/internal/ratelimit"
@@ -203,13 +206,34 @@ func TestOnlyReadsTheUserPaysForUseTheirDailySlots(t *testing.T) {
 
 	// The model can't be reached: no slot either (with one slot a day, a spent
 	// one would make each later request a 429).
-	down := &fakeReader{err: errors.New("overloaded")}
+	down := &fakeReader{err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}}
 	post(t, app, New(down, perUser, ratelimit.New(100, time.Hour)), token, `{"text":"syllabus b"}`, http.StatusBadGateway)
+	overloaded := &fakeReader{err: &anthropic.Error{StatusCode: 529}}
+	post(t, app, New(overloaded, perUser, ratelimit.New(100, time.Hour)), token, `{"text":"syllabus d"}`, http.StatusBadGateway)
 
 	// A document the model read but couldn't use still counts.
 	unreadable := New(&fakeReader{err: ErrUnreadable}, perUser, ratelimit.New(100, time.Hour))
 	post(t, app, unreadable, token, `{"text":"syllabus c"}`, http.StatusUnprocessableEntity)
 	post(t, app, New(&fakeReader{rules: sampleRules()}, perUser, ratelimit.New(100, time.Hour)), token, `{"text":"syllabus e"}`, http.StatusTooManyRequests)
+}
+
+func TestACallThatMayHaveRunKeepsTheSlot(t *testing.T) {
+	for _, err := range []error{
+		context.Canceled,
+		fmt.Errorf("post: %w", context.DeadlineExceeded),
+		&anthropic.Error{StatusCode: http.StatusBadRequest},
+		errors.New("unexpected end of JSON input"),
+	} {
+		t.Run(err.Error(), func(t *testing.T) {
+			app, appErr := tests.NewTestApp()
+			require.NoError(t, appErr)
+			defer app.Cleanup()
+			token := user(t, app, "a@test.local")
+			perUser := ratelimit.New(1, time.Hour)
+			post(t, app, New(&fakeReader{err: err}, perUser, ratelimit.New(100, time.Hour)), token, `{"text":"syllabus a"}`, http.StatusBadGateway)
+			post(t, app, New(&fakeReader{rules: sampleRules()}, perUser, ratelimit.New(100, time.Hour)), token, `{"text":"syllabus b"}`, http.StatusTooManyRequests)
+		})
+	}
 }
 
 func TestAnUnreadableDocumentIs422AndNotCached(t *testing.T) {

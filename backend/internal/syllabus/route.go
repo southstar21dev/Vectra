@@ -8,11 +8,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
@@ -132,8 +135,9 @@ func (s *Service) Handler(e *core.RequestEvent) error {
 	}
 	// The user's slot is taken first, so parallel requests cannot pass the
 	// per-user limit together, and given back when the read is not theirs to
-	// pay for: the server's own daily ceiling refusing it, or the model being
-	// unreachable (502). Every model call still counts against upstream.
+	// pay for: the server's own daily ceiling refusing it, or the model never
+	// running (unreachable or overloaded). Every model call still counts
+	// against upstream.
 	if !s.upstream.Allow("all", now) {
 		s.perUser.Release(e.Auth.Id, now)
 		return e.TooManyRequestsError("Too many syllabi read today, try again tomorrow", nil)
@@ -146,12 +150,32 @@ func (s *Service) Handler(e *core.RequestEvent) error {
 		// so a free retry would let one user spend the shared budget.
 		return e.Error(http.StatusUnprocessableEntity, "This document could not be read as a syllabus", nil)
 	case err != nil:
-		s.perUser.Release(e.Auth.Id, now)
+		if modelNeverRan(err) {
+			s.perUser.Release(e.Auth.Id, now)
+		}
 		e.App.Logger().Warn("syllabus: reading failed", "error", err)
 		return e.Error(http.StatusBadGateway, "Could not read the syllabus right now, try again later", nil)
 	}
 	s.store(e.App, key, rules)
 	return e.JSON(http.StatusOK, response{Rules: rules})
+}
+
+// modelNeverRan reports whether err means the model was never reached or
+// turned the call away before reading (overloaded, rate limited, a server
+// error), so nothing was spent on it. A client that hung up, a timeout or a
+// request the model refused for its content all keep the slot: the call may
+// have run, and a free retry would let one user spend the shared budget.
+func modelNeverRan(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var api *anthropic.Error
+	if errors.As(err, &api) {
+		return api.StatusCode == http.StatusTooManyRequests || api.StatusCode >= http.StatusInternalServerError
+	}
+	var dns *net.DNSError
+	var op *net.OpError
+	return errors.As(err, &dns) || (errors.As(err, &op) && op.Op == "dial")
 }
 
 // read runs one model call per key at a time: a second request for the same
