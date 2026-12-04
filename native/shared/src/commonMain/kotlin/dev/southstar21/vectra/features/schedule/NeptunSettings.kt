@@ -53,7 +53,6 @@ import dev.southstar21.vectra.core.designsystem.theme.Weight
 import dev.southstar21.vectra.core.designsystem.theme.plannerCard
 import dev.southstar21.vectra.core.designsystem.theme.vtext
 import dev.southstar21.vectra.core.util.runSuspendCatching
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
@@ -117,15 +116,15 @@ private suspend fun connectNeptunLink(repo: ScheduleRepository, toaster: Toaster
 }
 
 /** Title and detail of what is wrong with [link], or null when it serves a calendar with classes. */
-private suspend fun linkProblem(repo: ScheduleRepository, link: String): Pair<String, String>? = when {
-    !isCalendarLink(link) -> "That isn't a calendar link" to "Copy the full https:// link from Neptun's calendar export."
-    else -> try {
-        if (repo.verifyNeptunLink(link)) null else "That isn't a Neptun calendar" to
-            "The link opened, but it has no classes in it. Copy the link from Neptun's calendar export."
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Throwable) {
-        "Couldn't load a calendar from that link" to "Check the link and your connection, then try again. Nothing was saved."
+private suspend fun linkProblem(repo: ScheduleRepository, link: String): Pair<String, String>? {
+    if (!isCalendarLink(link)) return "That isn't a calendar link" to "Copy the full https:// link from Neptun's calendar export."
+    val checked = runSuspendCatching { repo.verifyNeptunLink(link) }
+    return when {
+        checked.getOrNull() == true -> null
+        checked.isSuccess -> "That isn't a Neptun calendar" to "The link opened, but it has no classes in it. Copy the link from Neptun's calendar export."
+        checked.exceptionOrNull()?.message == NEPTUN_NOT_A_CALENDAR ->
+            "That isn't a Neptun calendar" to "The link opened, but it isn't a calendar. Copy the link from Neptun's calendar export."
+        else -> "Couldn't load a calendar from that link" to "Check the link and your connection, then try again. Nothing was saved."
     }
 }
 

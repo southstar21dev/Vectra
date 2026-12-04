@@ -132,27 +132,37 @@ internal class NeptunSyncService(
         _neptunStatus.value = if (storedError != null) NeptunSyncStatus.Error else NeptunSyncStatus.Idle
     }
 
-    /** Fetch the Neptun ICS feed straight from Neptun, over this device's own connection. */
+    /**
+     * Fetch the Neptun ICS feed straight from Neptun, over this device's own connection. The scheme
+     * is read in any case and plain http goes over https (apps may not fetch http, Neptun answers on
+     * https). A link that answers with something other than a calendar says so instead of blaming Neptun.
+     */
     suspend fun fetchNeptunIcs(url: String, maxRetries: Int = 3): String {
-        val clean = url.trim()
-        if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+        val trimmed = url.trim()
+        val scheme = trimmed.substringBefore("://", "").lowercase()
+        if (scheme != "http" && scheme != "https") {
             error("Invalid URL format. Please provide a valid http:// or https:// URL.")
         }
+        val clean = "https://" + trimmed.substringAfter("://")
         val policy = BackoffPolicy.linear(maxRetries, stepMs = RETRY_STEP_MS, attemptTimeoutMs = ICS_FETCH_TIMEOUT_MS)
+        // Whether the last attempt got an answer that wasn't a calendar (a wrong link, not a busy Neptun).
+        var notCalendar = false
         if (maxRetries > 0) {
             runSuspendCatching {
                 retrying(policy) {
+                    notCalendar = false
                     val res = http.get(clean) {
                         // A sync must see the live feed, never the HTTP cache copy, and its URL carries the Neptun link: store nothing.
                         header(HttpHeaders.CacheControl, "no-cache, no-store")
                     }
                     val text = if (res.status.isSuccess()) res.bodyAsText() else null
-                    if (text == null || !text.contains("BEGIN:VCALENDAR")) error("no calendar in the answer")
+                    if (text != null && !text.contains("BEGIN:VCALENDAR")) notCalendar = true
+                    if (text == null || notCalendar) error("no calendar in the answer")
                     text
                 }
             }.getOrNull()?.let { return it }
         }
-        error(NEPTUN_FETCH_FAILED)
+        error(if (notCalendar) NEPTUN_NOT_A_CALENDAR else NEPTUN_FETCH_FAILED)
     }
 
     /**
@@ -407,3 +417,7 @@ internal fun neptunSaveProblem(e: Throwable): String = when {
     e is LinkNotStoredException -> e.message.orEmpty()
     else -> "Check your connection and try again."
 }
+
+/** The link answered, but not with a calendar: a wrong link rather than Neptun being down. */
+internal const val NEPTUN_NOT_A_CALENDAR =
+    "That link opened, but it isn't a calendar. Copy the calendar link from Neptun's calendar export and try again."

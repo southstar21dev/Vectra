@@ -43,6 +43,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlin.concurrent.Volatile
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Instant
@@ -61,6 +62,7 @@ private val Feed = listOf(
 /** What Neptun, the old server copy of the classes and profile updates saw. */
 private class NeptunBackend {
     @Volatile var feedFetches = 0
+    val feedSchemes = SafeList<String>()
     @Volatile var replaces = 0
     val profilePatches = SafeList<JsonObject>()
     val user = mutableMapOf<String, kotlinx.serialization.json.JsonElement>()
@@ -83,7 +85,12 @@ private class PolicyHarness(private val profile: Map<String, String?>) {
         MockEngine { req ->
             val path = req.url.encodedPath
             when {
-                req.url.host == "neptun.example" -> { backend.feedFetches++; json(Feed) }
+                req.url.host == "neptun.example" -> {
+                    backend.feedFetches++
+                    backend.feedSchemes += req.url.protocol.name
+                    json(Feed)
+                }
+                req.url.host == "page.example" -> json("<html>Not a calendar</html>")
                 path == "/api/vectra/neptun/replace" -> { backend.replaces++; json("{}") }
                 path == "/api/vectra/crypto" -> {
                     val b = body(req)
@@ -305,5 +312,18 @@ class NeptunSyncPolicyTest {
         service.maybeAutoSync()
         settle()
         assertEquals(0, backend.feedFetches)
+    }
+
+    // ---- fetching -----------------------------------------------------------------------------
+
+    @Test fun aLinkThatOpensButIsNotACalendarSaysSo() = scenario {
+        val e = assertFailsWith<IllegalStateException> { service.fetchNeptunIcs("https://page.example/cal.ics", maxRetries = 1) }
+        assertEquals(NEPTUN_NOT_A_CALENDAR, e.message)
+    }
+
+    @Test fun anyCaseSchemeAndPlainHttpAreFetchedOverHttps() = scenario {
+        assertTrue(service.fetchNeptunIcs("HTTPS://neptun.example/feed.ics", maxRetries = 1).startsWith("BEGIN:VCALENDAR"))
+        assertTrue(service.fetchNeptunIcs("http://neptun.example/feed.ics", maxRetries = 1).startsWith("BEGIN:VCALENDAR"))
+        assertEquals(listOf("https", "https"), backend.feedSchemes.toList())
     }
 }
