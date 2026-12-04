@@ -37,6 +37,13 @@ class MoodleSiteUrlTest {
         assertEquals("http://localhost:8080", normalizeSiteUrl("http://localhost:8080/"))
     }
 
+    @Test fun readsTheSchemeInAnyCaseAndUpgradesHttp() {
+        assertEquals("https://School.MoodleDemo.net", normalizeSiteUrl("HTTPS://School.MoodleDemo.net/my/"))
+        assertEquals("https://school.moodledemo.net", normalizeSiteUrl("http://school.moodledemo.net"))
+        assertEquals("https://school.moodledemo.net", normalizeSiteUrl("Http://school.moodledemo.net/"))
+        assertNull(normalizeSiteUrl("ftp://school.moodledemo.net"))
+    }
+
     @Test fun aLinkToAPageInsideMeansTheSite() {
         assertEquals("https://elearning.example.edu/moodle", normalizeSiteUrl("https://elearning.example.edu/moodle/my/courses.php"))
         assertEquals("https://moodle.example.edu", normalizeSiteUrl("moodle.example.edu/login/index.php"))

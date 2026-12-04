@@ -47,7 +47,7 @@ internal class MoodleFiles(private val api: MoodleApi, private val links: Links,
             if (!isComplete(target, m)) {
                 val link = links.moodle() ?: throw MoodleException("nolink", "Moodle isn't linked on this device.")
                 SystemFileSystem.createDirectories(folder)
-                api.downloadTo(m.fileUrl, link.token, target, MaxOpenBytes) { done, size ->
+                api.downloadTo(link.site, m.fileUrl, link.token, target, MaxOpenBytes) { done, size ->
                     val total = size ?: m.fileSize.takeIf { it > 0 }
                     onProgress(total?.let { (done.toFloat() / it).coerceIn(0f, 1f) })
                 }

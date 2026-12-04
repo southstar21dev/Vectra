@@ -50,6 +50,15 @@ internal class MoodleRepository(
     private val cache = OfflineCache(kv, UserKeys.MOODLE, MoodleSnapshot.serializer())
     private val lock = Mutex()
 
+    /**
+     * Guards writes of the snapshot (a fetch's result, the user's edits, unlinking) without
+     * waiting for a fetch, which [lock] holds for as long as Moodle takes to answer.
+     */
+    private val writeLock = Mutex()
+
+    /** Bumped when the link is replaced or removed, so a fetch already under way drops its result. */
+    private var generation = 0
+
     private val _snapshot = MutableStateFlow<MoodleSnapshot?>(null)
     val snapshot: StateFlow<MoodleSnapshot?> = _snapshot.asStateFlow()
 
@@ -101,6 +110,7 @@ internal class MoodleRepository(
     /** Signs in with what [MoodleLogin] got and saves the link, then fetches everything. */
     suspend fun link(link: MoodleLink) {
         links.setMoodle(link)
+        writeLock.withLock { generation++ }
         _status.value = MoodleStatus.Ready
         _error.value = null
         refresh(force = true)
@@ -108,13 +118,18 @@ internal class MoodleRepository(
 
     /** Removes the link and everything fetched with it. */
     suspend fun unlink() {
+        writeLock.withLock { generation++ }
         links.setMoodle(null)
-        auth.currentUserId.value?.let { cache.clear(it) }
+        writeLock.withLock {
+            // Again: a fetch that started while the link was being removed must not bring it back either.
+            generation++
+            auth.currentUserId.value?.let { cache.clear(it) }
+            _snapshot.value = null
+            _status.value = MoodleStatus.None
+            _error.value = null
+            _selection.value = null
+        }
         files?.clear()
-        _snapshot.value = null
-        _status.value = MoodleStatus.None
-        _error.value = null
-        _selection.value = null
     }
 
     /** Fetches courses, deadlines, grades and announcements. Returns false when it could not. */
@@ -127,15 +142,28 @@ internal class MoodleRepository(
             _error.value = "Vectra couldn't read your Moodle link. Link Moodle again."
             return@withLock false
         }
+        val started = writeLock.withLock { generation }
         _status.value = MoodleStatus.Syncing
-        val next = runSuspendCatching { fetcher.snapshot(link, prev) }.getOrElse { return@withLock failed(it) }
-        if (auth.currentUserId.value != uid) return@withLock false
-        cache.write(uid, next)
-        _snapshot.value = next
-        _status.value = MoodleStatus.Ready
-        _error.value = null
-        if (prev != null && prev.siteUrl == next.siteUrl && next.notify) notifyChanges(prev, next)
-        true
+        val fetched = runSuspendCatching { fetcher.snapshot(link, prev) }
+        writeLock.withLock {
+            // Unlinked, linked again or signed out meanwhile: this result belongs to nothing on screen.
+            if (generation != started || auth.currentUserId.value != uid) {
+                // Not left at Syncing when the unlink that dropped it failed.
+                if (_status.value == MoodleStatus.Syncing) {
+                    _status.value = MoodleStatus.Ready
+                    updateStatus()
+                }
+                return@withLock false
+            }
+            val fresh = fetched.getOrElse { return@withLock failed(it) }
+            val next = withEditsSince(_snapshot.value, prev, fresh)
+            cache.write(uid, next)
+            _snapshot.value = next
+            _status.value = MoodleStatus.Ready
+            _error.value = null
+            if (prev != null && prev.siteUrl == next.siteUrl && next.notify) notifyChanges(prev, next)
+            true
+        }
     }
 
     /** A sync that failed: a refused key asks to sign in again; anything else keeps the last data. */
@@ -157,9 +185,9 @@ internal class MoodleRepository(
     }
 
     /** Changes the stored snapshot (the user's own choices); nothing is fetched. */
-    suspend fun edit(change: (MoodleSnapshot) -> MoodleSnapshot) {
-        val uid = auth.currentUserId.value ?: return
-        val next = change(_snapshot.value ?: return)
+    suspend fun edit(change: (MoodleSnapshot) -> MoodleSnapshot) = writeLock.withLock {
+        val uid = auth.currentUserId.value ?: return@withLock
+        val next = change(_snapshot.value ?: return@withLock)
         _snapshot.value = next
         cache.write(uid, next)
     }
@@ -189,6 +217,20 @@ internal class MoodleRepository(
         /** "Sync now" more often than this just shows what is there. */
         const val MIN_REFRESH_MS = 20 * 1000L
     }
+}
+
+/**
+ * [fresh] with the user's own choices made in [live] while it was fetched from [prev]: pairings,
+ * what was read, notifications and opened materials.
+ */
+private fun withEditsSince(live: MoodleSnapshot?, prev: MoodleSnapshot?, fresh: MoodleSnapshot): MoodleSnapshot {
+    if (live == null || live === prev || live.siteUrl != fresh.siteUrl) return fresh
+    return fresh.copy(
+        overrides = live.overrides,
+        seenAnnouncements = live.seenAnnouncements,
+        notify = live.notify,
+        materials = live.materials.filterKeys { id -> fresh.courses.any { it.id == id } },
+    )
 }
 
 /** Pairs a Moodle course with a timetable course ([courseKey]), or hides it with "". */

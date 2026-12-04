@@ -145,5 +145,5 @@ internal fun sureSyllabi(files: List<SyllabusFile>): List<SyllabusFile> {
 /** A course file's bytes, with this device's Moodle key. */
 internal suspend fun MoodleApi.download(file: MoodleMaterial, links: Links, maxBytes: Long): ByteArray {
     val link = links.moodle() ?: throw MoodleException("nolink", "Moodle isn't linked on this device.")
-    return download(file.fileUrl, link.token, maxBytes)
+    return download(link.site, file.fileUrl, link.token, maxBytes)
 }

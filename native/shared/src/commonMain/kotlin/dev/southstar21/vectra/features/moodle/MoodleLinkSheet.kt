@@ -107,6 +107,8 @@ internal fun MoodleLinkSheet(graph: AppGraph, open: Boolean, coursesOnly: Boolea
     // The site is looked up while the address is typed, so Continue knows how it signs in.
     LaunchedEffect(address) {
         site = null
+        // An error was about the address before this one.
+        problem = null
         val typed = address.trim()
         if (!typed.contains('.') || typed.length < 4) return@LaunchedEffect
         delay(600)
@@ -186,7 +188,13 @@ internal fun MoodleLinkSheet(graph: AppGraph, open: Boolean, coursesOnly: Boolea
 
     fun keySignIn() = working {
         val s = site ?: api.site(address).also { site = it }
-        finish(s, key.trim(), null)
+        try {
+            finish(s, key.trim(), null)
+        } catch (e: MoodleException) {
+            // Moodle's own text here is "Invalid token - token not found".
+            if (!e.keyExpired) throw e
+            throw MoodleException(e.code, "That key doesn't work. Copy the Moodle mobile web service key again from Security keys.", e)
+        }
     }
 
     fun back() {
@@ -218,17 +226,21 @@ internal fun MoodleLinkSheet(graph: AppGraph, open: Boolean, coursesOnly: Boolea
             Column(Modifier.fillMaxWidth()) {
                 val canGoBack = s == MoodleStep.SignIn || s == MoodleStep.Password || s == MoodleStep.Key
                 if (s != MoodleStep.Done && !coursesOnly) FlowNav(if (canGoBack) ::back else null, s.number, 3) else FlowNav(null)
-                when (s) {
-                    MoodleStep.Site -> SiteStep(address, site, looking, busy, onAddress = { address = it }, onGo = ::continueFromSite, onKey = { go(MoodleStep.Key) })
-                    MoodleStep.SignIn -> SignInStep(site, busy, onKey = { go(MoodleStep.Key) })
-                    MoodleStep.Password -> PasswordStep(
-                        username, password, showPassword,
-                        onUsername = { username = it }, onPassword = { password = it },
-                        onToggle = { showPassword = !showPassword }, onKey = { go(MoodleStep.Key) }, onSubmit = ::passwordSignIn,
-                    )
-                    MoodleStep.Key -> KeyStep(key, onKey = { key = it })
-                    MoodleStep.Courses -> CoursesStep(graph, coursesOnly, Modifier.weight(1f, fill = false))
-                    MoodleStep.Done -> DoneStep(graph)
+                // The form scrolls under the buttons, so the error line and the keyboard never push them out of reach.
+                val body = Modifier.weight(1f, fill = false)
+                Column(if (s == MoodleStep.Courses) body else body.verticalScroll(rememberScrollState())) {
+                    when (s) {
+                        MoodleStep.Site -> SiteStep(address, site, looking, busy, onAddress = { address = it }, onGo = ::continueFromSite, onKey = { go(MoodleStep.Key) })
+                        MoodleStep.SignIn -> SignInStep(site, busy, onKey = { go(MoodleStep.Key) })
+                        MoodleStep.Password -> PasswordStep(
+                            username, password, showPassword,
+                            onUsername = { username = it }, onPassword = { password = it },
+                            onToggle = { showPassword = !showPassword }, onKey = { go(MoodleStep.Key) }, onSubmit = ::passwordSignIn,
+                        )
+                        MoodleStep.Key -> KeyStep(key, onKey = { key = it })
+                        MoodleStep.Courses -> CoursesStep(graph, coursesOnly, Modifier.weight(1f, fill = false))
+                        MoodleStep.Done -> DoneStep(graph)
+                    }
                 }
                 problem?.let { ProblemLine(it) }
                 FlowActions(

@@ -23,7 +23,10 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.request.forms.FormDataContent
 import io.ktor.http.HttpMethod
 import io.ktor.http.content.OutgoingContent
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -36,6 +39,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlin.concurrent.Volatile
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -55,6 +59,10 @@ private class Backends {
     var midterm = "8.00"
     var announcements = listOf(41L)
     val calls = SafeList<String>()
+
+    /** While set, a fetch stops at the course list until it completes ([held] says one is waiting). */
+    @Volatile var hold: CompletableDeferred<Unit>? = null
+    @Volatile var held = false
     private val lock = Mutex()
     private val now = Clock.System.now().epochSeconds
 
@@ -76,6 +84,7 @@ private class Backends {
         val form = (req.body as FormDataContent).formData
         val fn = form["wsfunction"].orEmpty()
         calls += fn
+        if (fn == "core_enrol_get_users_courses") hold?.let { held = true; it.await() }
         if (!tokenValid || form["wstoken"] != Token) {
             return@MockEngine json("""{"exception":"moodle_exception","errorcode":"invalidtoken","message":"Invalid token"}""")
         }
@@ -213,5 +222,35 @@ class MoodleRepositoryTest {
         assertEquals(MoodleStatus.None, phone.repo.status.value)
         assertEquals("", (backends.user["moodle_link_e2e"] as? JsonPrimitive)?.content.orEmpty())
         assertNull(phone.links.moodle())
+    }
+
+    @Test fun unlinkingDuringASyncDoesNotBringTheDataBack() = scenario { backends, phone ->
+        coroutineScope {
+            backends.hold = CompletableDeferred()
+            val sync = async { phone.repo.refresh(force = true) }
+            until { backends.held }
+            phone.repo.unlink()
+            backends.hold!!.complete(Unit)
+            assertFalse(sync.await())
+        }
+        assertNull(phone.repo.snapshot.value)
+        assertEquals(MoodleStatus.None, phone.repo.status.value)
+    }
+
+    @Test fun choicesMadeDuringASyncAreKept() = scenario { backends, phone ->
+        coroutineScope {
+            backends.hold = CompletableDeferred()
+            val sync = async { phone.repo.refresh(force = true) }
+            until { backends.held }
+            phone.repo.setOverride(1, "MAT101")
+            phone.repo.markSeen(41)
+            phone.repo.setNotify(false)
+            backends.hold!!.complete(Unit)
+            assertTrue(sync.await())
+        }
+        val snap = phone.repo.snapshot.value!!
+        assertEquals(mapOf(1L to "MAT101"), snap.overrides)
+        assertEquals(setOf(41L), snap.seenAnnouncements)
+        assertFalse(snap.notify)
     }
 }

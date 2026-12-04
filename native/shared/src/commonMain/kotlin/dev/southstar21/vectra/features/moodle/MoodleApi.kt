@@ -3,7 +3,9 @@ package dev.southstar21.vectra.features.moodle
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.utils.io.readAvailable
+import kotlinx.io.Buffer
 import kotlinx.io.buffered
+import kotlinx.io.readByteArray
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import dev.southstar21.vectra.core.network.VectraJson
@@ -13,9 +15,7 @@ import dev.whyoleg.cryptography.DelicateCryptographyApi
 import dev.whyoleg.cryptography.algorithms.MD5
 import io.ktor.client.HttpClient
 import io.ktor.client.request.forms.submitForm
-import io.ktor.client.request.get
 import io.ktor.client.request.parameter
-import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -56,7 +56,7 @@ internal data class MoodleSite(
 )
 
 /** Moodle said no, with its own error code (`invalidtoken`, `invalidlogin`, ...). */
-internal class MoodleException(val code: String, message: String) : IllegalStateException(message) {
+internal class MoodleException(val code: String, message: String, cause: Throwable? = null) : IllegalStateException(message, cause) {
     /** The key no longer works: the user must link again (MO_E01). */
     val keyExpired: Boolean get() = code in ExpiredCodes
 
@@ -163,42 +163,45 @@ internal class MoodleApi(private val http: HttpClient) {
     }
 
     /**
-     * A course file ([url] from the course contents), with the key the web service file
-     * download needs. Refuses anything over [maxBytes].
+     * A course file ([url] from the course contents of [site]), with the key the web service file
+     * download needs. Read in chunks, so a file over [maxBytes] is refused without holding it all.
      */
-    suspend fun download(url: String, token: String, maxBytes: Long): ByteArray {
-        val res = http.get(url) {
+    suspend fun download(site: String, url: String, token: String, maxBytes: Long): ByteArray =
+        http.prepareGet(ownFileUrl(site, url)) {
             noStore()
             parameter("token", token)
+        }.execute { res ->
+            refusal(res, res.headers[HttpHeaders.ContentLength]?.toLongOrNull(), maxBytes, TooLargeToRead)?.let { throw it }
+            val channel = res.bodyAsChannel()
+            val out = Buffer()
+            val buffer = ByteArray(DownloadChunk)
+            while (true) {
+                val n = channel.readAvailable(buffer, 0, buffer.size)
+                if (n < 0) break
+                if (out.size + n > maxBytes) throw MoodleException("toolarge", TooLargeToRead)
+                out.write(buffer, 0, n)
+            }
+            val bytes = out.readByteArray()
+            // A wrong or expired key answers with a JSON error instead of the file, not always labelled as JSON.
+            val error = if (bytes.firstOrNull() == '{'.code.toByte()) {
+                runCatching { VectraJson.parseToJsonElement(bytes.decodeToString()) as? JsonObject }.getOrNull()?.takeIf { it.str("errorcode") != null }
+            } else null
+            if (error != null) throw MoodleException(error.str("errorcode")!!, error.str("message") ?: "Moodle returned an error.")
+            bytes
         }
-        val length = res.headers[HttpHeaders.ContentLength]?.toLongOrNull() ?: 0
-        val bytes = if (res.status.isSuccess() && length <= maxBytes) res.bodyAsBytes() else ByteArray(0)
-        // A wrong or expired key answers with a JSON error instead of the file.
-        val error = if (bytes.firstOrNull() == '{'.code.toByte()) {
-            runCatching { VectraJson.parseToJsonElement(bytes.decodeToString()) as? JsonObject }.getOrNull()?.takeIf { it.str("errorcode") != null }
-        } else null
-        val failure = when {
-            !res.status.isSuccess() -> MoodleException("http${res.status.value}", "Moodle didn't hand over the file (${res.status.value}).")
-            length > maxBytes || bytes.size > maxBytes -> MoodleException("toolarge", "The file is too large to read.")
-            error != null -> MoodleException(error.str("errorcode")!!, error.str("message") ?: "Moodle returned an error.")
-            else -> null
-        }
-        if (failure != null) throw failure
-        return bytes
-    }
 
     /**
-     * Streams a course file into [target] with the key, reporting bytes so far and the size (when
-     * Moodle sends it). Written beside it first and moved into place when complete, so a broken
-     * download is never taken for the file. Refuses anything over [maxBytes].
+     * Streams a course file of [site] into [target] with the key, reporting bytes so far and the
+     * size (when Moodle sends it). Written beside it first and moved into place when complete, so
+     * a broken download is never taken for the file. Refuses anything over [maxBytes].
      */
-    suspend fun downloadTo(url: String, token: String, target: Path, maxBytes: Long, onProgress: (Long, Long?) -> Unit) {
-        http.prepareGet(url) {
+    suspend fun downloadTo(site: String, url: String, token: String, target: Path, maxBytes: Long, onProgress: (Long, Long?) -> Unit) {
+        http.prepareGet(ownFileUrl(site, url)) {
             noStore()
             parameter("token", token)
         }.execute { res ->
             val length = res.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-            refusal(res, length, maxBytes)?.let { throw it }
+            refusal(res, length, maxBytes, TooLargeToOpen)?.let { throw it }
             val partial = Path(target.parent!!, target.name + ".part")
             val channel = res.bodyAsChannel()
             val buffer = ByteArray(DownloadChunk)
@@ -209,7 +212,7 @@ internal class MoodleApi(private val http: HttpClient) {
                         val n = channel.readAvailable(buffer, 0, buffer.size)
                         if (n < 0) break
                         total += n
-                        if (total > maxBytes) throw MoodleException("toolarge", "The file is too large to open here.")
+                        if (total > maxBytes) throw MoodleException("toolarge", TooLargeToOpen)
                         sink.write(buffer, 0, n)
                         onProgress(total, length)
                     }
@@ -222,9 +225,9 @@ internal class MoodleApi(private val http: HttpClient) {
     }
 
     /** Why a file download can't go ahead: an HTTP error, too large, or a JSON error for a refused key. */
-    private suspend fun refusal(res: HttpResponse, length: Long?, maxBytes: Long): MoodleException? {
+    private suspend fun refusal(res: HttpResponse, length: Long?, maxBytes: Long, tooLarge: String): MoodleException? {
         if (!res.status.isSuccess()) return MoodleException("http${res.status.value}", "Moodle didn't hand over the file (${res.status.value}).")
-        if (length != null && length > maxBytes) return MoodleException("toolarge", "The file is too large to open here.")
+        if (length != null && length > maxBytes) return MoodleException("toolarge", tooLarge)
         if (res.contentType()?.match(ContentType.Application.Json) != true) return null
         // A wrong or expired key answers with a JSON error instead of the file.
         val error = runCatching { VectraJson.parseToJsonElement(res.bodyAsText()) as? JsonObject }.getOrNull()
@@ -243,6 +246,19 @@ internal class MoodleApi(private val http: HttpClient) {
     companion object {
         const val SERVICE = "moodle_mobile_app"
         const val CALLBACK_SCHEME = "moodlemobile"
+
+        /**
+         * [url] when it may carry the key: on the linked [site]'s own host, over https (plain http only
+         * for a local test server). A file entry pointing anywhere else never gets the key.
+         */
+        internal fun ownFileUrl(site: String, url: String): String {
+            fun origin(u: String): Pair<String, String> =
+                u.substringBefore("://", "").lowercase() to u.substringAfter("://", "").substringBefore('/').substringBefore('?').substringBefore('#').lowercase()
+            val (scheme, host) = origin(url)
+            val secure = scheme == "https" || (scheme == "http" && host.startsWith("localhost"))
+            if (!secure || host.isEmpty() || origin(site) != scheme to host) throw MoodleException("foreignfile", "That file isn't on your Moodle site.")
+            return url
+        }
     }
 }
 
@@ -256,12 +272,23 @@ private suspend fun md5Hex(text: String): String =
     CryptographyProvider.Default.get(MD5).hasher().hash(text.encodeToByteArray())
         .joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
 
-/** `moodle.example.edu/` → `https://moodle.example.edu`; null when it cannot be an address. */
+/**
+ * `moodle.example.edu/` → `https://moodle.example.edu`; null when it cannot be an address. The
+ * scheme is read in any case, and `http://` becomes `https://` (apps may not use plain http, and
+ * Moodle sites answer on https), except for a local test server.
+ */
 internal fun normalizeSiteUrl(address: String): String? {
     var text = address.trim().trimEnd('/')
     if (text.isEmpty() || text.any { it.isWhitespace() }) return null
-    if (!text.startsWith("http://") && !text.startsWith("https://")) text = "https://$text"
-    // A link to a page inside the site still means the site.
+    val rest = text.substringAfter("://")
+    text = when (text.substringBefore("://", "").lowercase()) {
+        "" -> "https://$text"
+        "https" -> "https://$rest"
+        "http" -> if (rest.startsWith("localhost")) "http://$rest" else "https://$rest"
+        else -> return null
+    }
+    // A link to a page inside the site still means the site (the slash lets a bare `/my` match too).
+    text = "$text/"
     for (marker in listOf("/login/", "/my/", "/course/", "/mod/", "/user/", "/admin/", "/index.php", "/?")) {
         val at = text.indexOf(marker, startIndex = text.indexOf("://") + 3)
         if (at > 0) text = text.substring(0, at)
@@ -280,6 +307,9 @@ internal fun stripTags(html: String): String = html
     .replace(Regex("[ \\t]+"), " ")
     .replace(Regex("\\n\\s*\\n+"), "\n\n")
     .trim()
+
+private const val TooLargeToRead = "The file is too large to read."
+private const val TooLargeToOpen = "The file is too large to open here."
 
 /** How much of a downloaded file is read at a time. */
 private const val DownloadChunk = 64 * 1024
