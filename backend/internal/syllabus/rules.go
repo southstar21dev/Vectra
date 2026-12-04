@@ -75,6 +75,10 @@ type Component struct {
 	// MaxPercent is the most its result can count for, in percent of its own
 	// points, when the syllabus caps it.
 	MaxPercent *float64 `json:"maxPercent"`
+	// Count is how many items graded on their own a part stands for when the
+	// syllabus groups them ("midterm exams, 2 x 45 points" is 2); Clean makes
+	// each its own numbered part. 0 or 1 for a single item or a pool.
+	Count *int `json:"count"`
 }
 
 // IsReplacement tells a retake, make-up or comprehensive exam from an
@@ -151,17 +155,20 @@ func (r Rules) Clean() Rules {
 		clean.ReplaceRule = c.ReplaceRule
 		clean.MaxGrade = c.MaxGrade
 		clean.MaxPercent = percent(c.MaxPercent)
+		clean.Count = c.Count
 		out.Components = append(out.Components, clean)
 	}
 	if out.Components == nil {
 		out.Components = []Component{}
 	}
-	cleanReplacements(out.Components)
-	out.GradingScale = cleanScale(r.GradingScale)
 	out.TotalPoints = points(r.TotalPoints)
 	if out.TotalPoints != nil && *out.TotalPoints == 0 {
 		out.TotalPoints = nil
 	}
+	out.Components = dropGroupTotals(out.Components, out.TotalPoints)
+	out.Components = expandCounts(out.Components)
+	cleanReplacements(out.Components)
+	out.GradingScale = cleanScale(r.GradingScale)
 	if r.MaxAbsences != nil && *r.MaxAbsences >= 0 && *r.MaxAbsences <= 100 {
 		v := *r.MaxAbsences
 		out.MaxAbsences = &v
@@ -311,7 +318,7 @@ func schema() map[string]any {
 				"items": map[string]any{
 					"type":                 "object",
 					"additionalProperties": false,
-					"required":             []string{"name", "kind", "weightPercent", "points", "mustPass", "minPassPercent", "keywords", "replaces", "replaceRule", "maxGrade", "maxPercent"},
+					"required":             []string{"name", "kind", "weightPercent", "points", "mustPass", "minPassPercent", "keywords", "replaces", "replaceRule", "maxGrade", "maxPercent", "count"},
 					"properties": map[string]any{
 						"name":           map[string]any{"type": "string"},
 						"kind":           map[string]any{"type": "string", "enum": kinds},
@@ -324,6 +331,7 @@ func schema() map[string]any {
 						"replaceRule":    map[string]any{"type": "string", "enum": replaceRules},
 						"maxGrade":       nullable("integer"),
 						"maxPercent":     nullable("number"),
+						"count":          nullable("integer"),
 					},
 				},
 			},

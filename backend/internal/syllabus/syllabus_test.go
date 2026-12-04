@@ -314,8 +314,8 @@ func TestAComprehensiveExamReplacesTheMidtermAndTheFinal(t *testing.T) {
 		{Name: "Final exam", Kind: KindExam, WeightPercent: ptr(35.0), MustPass: true, Keywords: []string{"final"}},
 		{
 			Name: "Comprehensive exam", Kind: KindExam, WeightPercent: ptr(65.0), MustPass: true,
-			Keywords: []string{"comprehensive", "midterm", "final", "Final exam"},
-			Replaces: []string{"midterm EXAM", " Final  exam", "Nowhere", "Comprehensive exam", "Final exam"},
+			Keywords:    []string{"comprehensive", "midterm", "final", "Final exam"},
+			Replaces:    []string{"midterm EXAM", " Final  exam", "Nowhere", "Comprehensive exam", "Final exam"},
 			ReplaceRule: "sometimes", MaxGrade: ptr(9), MaxPercent: ptr(140.0),
 		},
 	}}
@@ -351,4 +351,37 @@ func TestReplacementsNeverLoop(t *testing.T) {
 	require.False(t, final.IsReplacement(), "replacing nothing that exists is an ordinary part")
 	require.Equal(t, ReplaceNone, final.ReplaceRule)
 	require.Nil(t, final.MaxGrade)
+}
+
+func TestGroupedItemsBecomePartsOfTheirOwn(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	two := 2
+	r := Rules{IsSyllabus: true, TotalPoints: f(100), Components: []Component{
+		{Name: "Homeworks", Kind: KindHomework, Points: f(10), Keywords: []string{"homework"}},
+		{Name: "Bloomberg Certificate", Kind: KindHomework, Points: f(5)},
+		{Name: "StockTrak", Kind: KindHomework, Points: f(5)},
+		{Name: "Midterm exams", Kind: KindExam, Points: f(90), MustPass: true, Count: &two, Keywords: []string{"midterm", "zh"}},
+		{Name: "Retake", Kind: KindExam, Replaces: []string{"Midterm exams"}, ReplaceRule: ReplaceIfFailed},
+	}}.Clean()
+	var names []string
+	for _, c := range r.Components {
+		names = append(names, c.Name)
+	}
+	require.Equal(t, []string{"Bloomberg Certificate", "StockTrak", "Midterm exam 1", "Midterm exam 2", "Retake"}, names)
+	require.Equal(t, 45.0, *r.Components[2].Points)
+	require.True(t, r.Components[3].MustPass)
+	require.Contains(t, r.Components[3].Keywords, "midterm 2")
+	require.Contains(t, r.Components[3].Keywords, "zh2")
+	require.Nil(t, r.Components[2].Count)
+	require.Equal(t, []string{"Midterm exam 1", "Midterm exam 2"}, r.Components[4].Replaces)
+}
+
+func TestATotalThatFitsTheCourseIsKept(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	r := Rules{IsSyllabus: true, TotalPoints: f(20), Components: []Component{
+		{Name: "Homework", Points: f(10)},
+		{Name: "Quiz A", Points: f(5)},
+		{Name: "Quiz B", Points: f(5)},
+	}}.Clean()
+	require.Len(t, r.Components, 3, "the parts add up to the course, so none is a group total")
 }
