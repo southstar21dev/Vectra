@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -167,6 +168,48 @@ func TestTheDailyLimitStopsNewReadings(t *testing.T) {
 		sc.Test(t)
 	}
 	require.EqualValues(t, 1, r.calls.Load())
+}
+
+// post sends body to s as the user behind token, in app.
+func post(t *testing.T, app *tests.TestApp, s *Service, token, body string, status int) {
+	t.Helper()
+	sc := tests.ApiScenario{
+		Method:          http.MethodPost,
+		URL:             "/api/vectra/syllabus",
+		Body:            strings.NewReader(body),
+		Headers:         map[string]string{"Authorization": token},
+		ExpectedStatus:  status,
+		ExpectedContent: []string{`"`},
+		TestAppFactory:  func(testing.TB) *tests.TestApp { return app },
+		BeforeTestFunc: func(_ testing.TB, _ *tests.TestApp, e *core.ServeEvent) {
+			e.Router.POST("/api/vectra/syllabus", s.Handler).Bind(apis.RequireAuth("users"))
+		},
+	}
+	sc.DisableTestAppCleanup = true
+	sc.Test(t)
+}
+
+func TestOnlyReadsTheUserPaysForUseTheirDailySlots(t *testing.T) {
+	app, err := tests.NewTestApp()
+	require.NoError(t, err)
+	defer app.Cleanup()
+	token := user(t, app, "a@test.local")
+	perUser := ratelimit.New(1, time.Hour)
+
+	// The server's own ceiling is reached: the user keeps their slot.
+	full := New(&fakeReader{rules: sampleRules()}, perUser, ratelimit.New(1, time.Hour))
+	full.upstream.Allow("all", time.Now())
+	post(t, app, full, token, `{"text":"syllabus a"}`, http.StatusTooManyRequests)
+
+	// The model can't be reached: no slot either (with one slot a day, a spent
+	// one would make each later request a 429).
+	down := &fakeReader{err: errors.New("overloaded")}
+	post(t, app, New(down, perUser, ratelimit.New(100, time.Hour)), token, `{"text":"syllabus b"}`, http.StatusBadGateway)
+
+	// A document the model read but couldn't use still counts.
+	unreadable := New(&fakeReader{err: ErrUnreadable}, perUser, ratelimit.New(100, time.Hour))
+	post(t, app, unreadable, token, `{"text":"syllabus c"}`, http.StatusUnprocessableEntity)
+	post(t, app, New(&fakeReader{rules: sampleRules()}, perUser, ratelimit.New(100, time.Hour)), token, `{"text":"syllabus e"}`, http.StatusTooManyRequests)
 }
 
 func TestAnUnreadableDocumentIs422AndNotCached(t *testing.T) {

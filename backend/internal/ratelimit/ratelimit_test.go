@@ -66,3 +66,22 @@ func TestClientKeyGroupsIPv6By64(t *testing.T) {
 	require.NotEqual(t, a, ClientKey("2001:db8:1:3::1"), "a different /64 gets its own bucket")
 	require.Equal(t, "not-an-ip", ClientKey("not-an-ip"))
 }
+
+func TestReleaseReturnsASlotOfTheSameWindowOnly(t *testing.T) {
+	l := New(2, time.Minute)
+	now := time.Now()
+	require.True(t, l.Allow("k", now))
+	require.True(t, l.Allow("k", now))
+	require.False(t, l.Allow("k", now))
+	l.Release("k", now)
+	require.True(t, l.Allow("k", now), "the released slot can be used again")
+
+	// A slot taken in an earlier window is not returned to the next one.
+	later := now.Add(2 * time.Minute)
+	require.True(t, l.Allow("k", later))
+	require.True(t, l.Allow("k", later))
+	l.Release("k", now)
+	require.False(t, l.Allow("k", later))
+
+	l.Release("unknown", now) // nothing to return, no panic
+}

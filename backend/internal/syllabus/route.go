@@ -127,15 +127,26 @@ func (s *Service) Handler(e *core.RequestEvent) error {
 		return e.JSON(http.StatusOK, response{Rules: rules, Cached: true})
 	}
 	now := s.now()
-	if s.upstream.Exhausted("all", now) || !s.perUser.Allow(e.Auth.Id, now) || !s.upstream.Allow("all", now) {
+	if s.upstream.Exhausted("all", now) || !s.perUser.Allow(e.Auth.Id, now) {
+		return e.TooManyRequestsError("Too many syllabi read today, try again tomorrow", nil)
+	}
+	// The user's slot is taken first, so parallel requests cannot pass the
+	// per-user limit together, and given back when the read is not theirs to
+	// pay for: the server's own daily ceiling refusing it, or the model being
+	// unreachable (502). Every model call still counts against upstream.
+	if !s.upstream.Allow("all", now) {
+		s.perUser.Release(e.Auth.Id, now)
 		return e.TooManyRequestsError("Too many syllabi read today, try again tomorrow", nil)
 	}
 
 	rules, err := s.read(e.Request.Context(), key, doc)
 	switch {
 	case errors.Is(err, ErrUnreadable):
+		// Kept: the model read the whole document, often to its token limit,
+		// so a free retry would let one user spend the shared budget.
 		return e.Error(http.StatusUnprocessableEntity, "This document could not be read as a syllabus", nil)
 	case err != nil:
+		s.perUser.Release(e.Auth.Id, now)
 		e.App.Logger().Warn("syllabus: reading failed", "error", err)
 		return e.Error(http.StatusBadGateway, "Could not read the syllabus right now, try again later", nil)
 	}

@@ -86,6 +86,20 @@ func (l *Limiter) AllowN(key string, n int, now time.Time) bool {
 	return true
 }
 
+// Release gives back one slot that key took at takenAt, for an action that
+// should not count after all. Only a slot of the window it was taken in comes
+// back: once that window has ended there is nothing left to return.
+func (l *Limiter) Release(key string, takenAt time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	w, ok := l.clients[key]
+	if !ok || w.count <= 0 || !takenAt.Before(w.reset) || takenAt.Before(w.reset.Add(-l.window)) {
+		return
+	}
+	w.count--
+	l.clients[key] = w
+}
+
 // makeRoom keeps the map under cap before a new key is inserted. Callers hold
 // l.mu.
 func (l *Limiter) makeRoom(now time.Time) {
