@@ -214,7 +214,8 @@ internal fun TopBar(
 
 @Composable
 internal fun TopBarSubtitle(text: String) {
-    VText(text, style = vtext(TypeScale.Caption), color = Vectra.colors.textSecondary, maxLines = 1)
+    // A long name (a course's, say) wraps under the title rather than ending in an ellipsis.
+    VText(text, style = vtext(TypeScale.Caption), color = Vectra.colors.textSecondary, align = TextAlign.Center)
 }
 
 private val EdgeFade = 24.dp
@@ -287,7 +288,7 @@ internal fun ColumnScope.LazyScrollBody(
 
 /** Dissolves content under whichever edge the body has scrolled past, and reports leaving the top. */
 @Composable
-private fun rememberEdgeFades(
+internal fun rememberEdgeFades(
     pastTop: () -> Boolean,
     beforeBottom: () -> Boolean,
     scrollKey: Any,
