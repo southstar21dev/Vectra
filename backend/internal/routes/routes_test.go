@@ -40,6 +40,15 @@ func TestRouteBindings(t *testing.T) {
 			BeforeTestFunc:  register,
 		},
 		{
+			Name:            "syllabus requires auth",
+			Method:          http.MethodPost,
+			URL:             "/api/vectra/syllabus",
+			Body:            strings.NewReader(`{"text":"Midterm 30%"}`),
+			ExpectedStatus:  http.StatusUnauthorized,
+			ExpectedContent: []string{`"status":401`},
+			BeforeTestFunc:  register,
+		},
+		{
 			Name:            "account delete requires auth",
 			Method:          http.MethodPost,
 			URL:             "/api/vectra/account/delete",
@@ -68,6 +77,15 @@ func TestRouteBindings(t *testing.T) {
 			Name:            "passkeys list requires auth",
 			Method:          http.MethodGet,
 			URL:             "/api/vectra/passkeys",
+			ExpectedStatus:  http.StatusUnauthorized,
+			ExpectedContent: []string{`"status":401`},
+			BeforeTestFunc:  register,
+		},
+		{
+			Name:            "device push token requires auth",
+			Method:          http.MethodPost,
+			URL:             "/api/vectra/devices/abc/push",
+			Body:            strings.NewReader(`{"token":"t","kind":"fcm"}`),
 			ExpectedStatus:  http.StatusUnauthorized,
 			ExpectedContent: []string{`"status":401`},
 			BeforeTestFunc:  register,
@@ -172,6 +190,7 @@ func TestSuperuserBindings(t *testing.T) {
 		{"account email", http.MethodPost, "/api/vectra/account/email", http.StatusForbidden},
 		{"neptun replace", http.MethodPost, "/api/vectra/neptun/replace", http.StatusForbidden},
 		{"passkeys list", http.MethodGet, "/api/vectra/passkeys", http.StatusForbidden},
+		{"syllabus", http.MethodPost, "/api/vectra/syllabus", http.StatusForbidden},
 	} {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {

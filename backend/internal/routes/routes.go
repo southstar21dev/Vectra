@@ -10,9 +10,11 @@ import (
 	"vectra/pb/internal/limits"
 	"vectra/pb/internal/neptun"
 	"vectra/pb/internal/passkeys"
+	"vectra/pb/internal/push"
 	"vectra/pb/internal/ratelimit"
 	"vectra/pb/internal/reauth"
 	"vectra/pb/internal/resetpage"
+	"vectra/pb/internal/syllabus"
 )
 
 // Deps is what the route handlers spend: one limiter or guard per budget, built
@@ -31,6 +33,13 @@ type Deps struct {
 	// Futar is the Futár proxy, which also owns the shared upstream budget the
 	// catalog builder draws on.
 	Futar *futar.Proxy
+	// Push is the push service whose topic allowlist the device token route
+	// checks; main sets it to the one push.Register uses. Nil means the
+	// default allowlist.
+	Push *push.Service
+	// Syllabus reads grading rules from syllabi; main gives it the model
+	// client. Without one the route answers 503.
+	Syllabus *syllabus.Service
 }
 
 // NewDeps builds Deps from the values in internal/limits. guard is the re-auth
@@ -42,6 +51,7 @@ func NewDeps(guard *reauth.Guard) Deps {
 		Neptun:            limits.NeptunReplace.New(),
 		PasskeyLoginStart: limits.PasskeyLoginStart.New(),
 		Futar:             futar.DefaultProxy(),
+		Syllabus:          syllabus.New(nil, limits.SyllabusPerUser.New(), limits.SyllabusUpstream.New()),
 	}
 }
 
@@ -73,6 +83,11 @@ func Register(se *core.ServeEvent, d Deps) {
 	g.POST("/passkeys/register/verify", passkeys.RegistrationVerifyHandler).Bind(apis.RequireAuth("users"))
 	g.POST("/passkeys/login/start", passkeys.LoginStartHandler(d.PasskeyLoginStart))
 	g.POST("/passkeys/login/verify", passkeys.LoginVerifyHandler)
+	// JWT-gated; stores the push token of one of the caller's own devices rows
+	// (the push fields are Hidden, so the records API cannot set them).
+	g.POST("/devices/{id}/push", push.TokenHandler(d.Push)).Bind(apis.RequireAuth("users"))
+	// A syllabus (PDF or text) in, its grading rules out; see internal/syllabus.
+	g.POST("/syllabus", d.Syllabus.Handler).Bind(apis.RequireAuth("users"), apis.BodyLimit(12<<20))
 	// Public: the page reset emails link to (the token travels in the URL fragment, never to the
 	// server); it posts to PocketBase's own confirm-password-reset endpoint.
 	se.Router.GET(resetpage.Path, resetpage.Handler)

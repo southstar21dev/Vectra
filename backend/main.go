@@ -16,9 +16,11 @@ import (
 	"vectra/pb/internal/limits"
 	"vectra/pb/internal/passkeys"
 	"vectra/pb/internal/proxytrust"
+	"vectra/pb/internal/push"
 	"vectra/pb/internal/reauth"
 	"vectra/pb/internal/routes"
 	"vectra/pb/internal/schema"
+	"vectra/pb/internal/syllabus"
 	"vectra/pb/internal/versiongate"
 	_ "vectra/pb/migrations"
 )
@@ -45,6 +47,11 @@ func main() {
 	// and the device_pairings relay (expiry, cap, cleanup every minute).
 	e2e.RegisterUserLinkGuard(app)
 	e2e.RegisterPairings(app)
+	// "New sign-in on your account" pushes to the user's other devices when a
+	// devices row asks to be linked (APNs and FCM; a transport without its
+	// VECTRA_APNS_* or VECTRA_FCM_SERVICE_ACCOUNT settings is off).
+	pushService := push.NewFromEnv(os.Getenv)
+	push.Register(app, pushService)
 	// Count wrong oldPassword guesses on PATCH users/{id} against the re-auth
 	// budget. The same guard goes to the routes, so one set of buckets covers
 	// every password check.
@@ -66,6 +73,9 @@ func main() {
 		// Refuses app builds older than the minimum in app_config (426), before any route runs.
 		versiongate.Register(se)
 		deps := routes.NewDeps(reauthGuard)
+		deps.Push = pushService
+		// Syllabus reading with Claude (VECTRA_ANTHROPIC_API_KEY; off without it).
+		deps.Syllabus = syllabus.NewFromEnv(os.Getenv, limits.SyllabusPerUser.New(), limits.SyllabusUpstream.New())
 		routes.Register(se, deps)
 		// The public transit catalog (/catalog/*.json): built from Futár, refreshed daily,
 		// kept under the data dir. The builder stops with the server.
