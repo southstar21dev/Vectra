@@ -86,8 +86,8 @@ func Register(se *core.ServeEvent, d Deps) {
 	// JWT-gated; stores the push token of one of the caller's own devices rows
 	// (the push fields are Hidden, so the records API cannot set them).
 	g.POST("/devices/{id}/push", push.TokenHandler(d.Push)).Bind(apis.RequireAuth("users"))
-	// A syllabus (PDF or text) in, its grading rules out; see internal/syllabus.
-	g.POST("/syllabus", d.Syllabus.Handler).Bind(apis.RequireAuth("users"), apis.BodyLimit(12<<20))
+	// A course's syllabus files (PDF, Word or text) in, its grading rules out; see internal/syllabus.
+	g.POST("/syllabus", d.Syllabus.Handler).Bind(apis.RequireAuth("users"), apis.BodyLimit(24<<20))
 	// Public: the page reset emails link to (the token travels in the URL fragment, never to the
 	// server); it posts to PocketBase's own confirm-password-reset endpoint.
 	se.Router.GET(resetpage.Path, resetpage.Handler)

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -29,9 +30,15 @@ const (
 	MaxTextChars = 200_000
 	maxCourseLen = 200
 
+	// MaxParts and MaxTotalBytes bound one request: a course's lecture and
+	// seminar files, read together.
+	MaxParts      = 4
+	MaxTotalBytes = 16 << 20
+	maxFileName   = 200
+
 	// keyVersion changes when the prompt or the schema does, so old answers
 	// are not reused for them.
-	keyVersion = "1"
+	keyVersion = "2"
 )
 
 // Service is the syllabus route's state. A nil reader means the feature is off.
@@ -71,9 +78,17 @@ func NewFromEnv(getenv func(string) string, perUser, upstream *ratelimit.Limiter
 func (s *Service) Enabled() bool { return s != nil && s.reader != nil }
 
 type request struct {
-	PDF    string `json:"pdf"`
-	Text   string `json:"text"`
-	Course string `json:"course"`
+	part
+	Documents []part `json:"documents"`
+	Course    string `json:"course"`
+}
+
+// part is one file as sent: exactly one of pdf, docx (both base64) or text.
+type part struct {
+	Name string `json:"name"`
+	PDF  string `json:"pdf"`
+	Docx string `json:"docx"`
+	Text string `json:"text"`
 }
 
 type response struct {
@@ -83,8 +98,10 @@ type response struct {
 
 // Handler is POST /api/vectra/syllabus:
 //
-//	{"pdf": "<base64>"} or {"text": "..."}, with an optional "course": the
-//	course name the student opened it from.
+//	{"documents": [{"name": "...", "pdf" | "docx": "<base64>" | "text": "..."}, ...]}
+//	or one file at the top level ({"pdf": "<base64>"}), with an optional
+//	"course": the course name the student opened it from. Up to four files
+//	of one course are read together, in one model call.
 //
 // It answers {"rules": Rules, "cached": bool}: 503 when the feature is off,
 // 429 over the limits, 422 when the document could not be read and 502 when
@@ -155,26 +172,84 @@ func (s *Service) read(ctx context.Context, key string, doc Document) (Rules, er
 
 func (r request) document() (Document, error) {
 	course := capLen(strings.TrimSpace(r.Course), maxCourseLen)
-	hasPDF, hasText := r.PDF != "", strings.TrimSpace(r.Text) != ""
-	switch {
-	case hasPDF == hasText:
-		return Document{}, errors.New("send either pdf or text")
-	case hasPDF:
-		if base64.StdEncoding.DecodedLen(len(r.PDF)) > MaxPDFBytes+3 {
-			return Document{}, errors.New("the PDF is too large")
-		}
-		pdf, err := base64.StdEncoding.DecodeString(r.PDF)
-		// The PDF header may follow a little junk; readers look in the first KiB.
-		if err != nil || len(pdf) > MaxPDFBytes || !bytes.Contains(pdf[:min(len(pdf), 1024)], []byte("%PDF-")) {
-			return Document{}, errors.New("pdf must be a base64 PDF of at most 8 MiB")
-		}
-		return Document{PDF: pdf, Course: course}, nil
-	default:
-		if !utf8.ValidString(r.Text) || utf8.RuneCountInString(r.Text) > MaxTextChars {
-			return Document{}, errors.New("text must be UTF-8 of at most 200000 characters")
-		}
-		return Document{Text: r.Text, Course: course}, nil
+	parts := r.Documents
+	if len(parts) == 0 {
+		parts = []part{r.part}
+	} else if !r.part.empty() {
+		return Document{}, errors.New("send the files in documents only")
 	}
+	if len(parts) > MaxParts {
+		return Document{}, fmt.Errorf("send at most %d documents", MaxParts)
+	}
+	doc := Document{Course: course}
+	total, chars := 0, 0
+	for _, p := range parts {
+		got, err := p.decode()
+		if err != nil {
+			return Document{}, err
+		}
+		total += len(got.PDF) + len(got.Text)
+		chars += utf8.RuneCountInString(got.Text)
+		doc.Parts = append(doc.Parts, got)
+	}
+	if total > MaxTotalBytes {
+		return Document{}, errors.New("the documents are too large together")
+	}
+	if chars > MaxTextChars {
+		return Document{}, errors.New("the documents have too much text together")
+	}
+	return doc, nil
+}
+
+func (p part) empty() bool { return p.PDF == "" && p.Docx == "" && strings.TrimSpace(p.Text) == "" }
+
+func (p part) decode() (Part, error) {
+	name := capLen(strings.TrimSpace(p.Name), maxFileName)
+	given := 0
+	for _, v := range []string{p.PDF, p.Docx, strings.TrimSpace(p.Text)} {
+		if v != "" {
+			given++
+		}
+	}
+	if given != 1 {
+		return Part{}, errors.New("send each document as one of pdf, docx or text")
+	}
+	switch {
+	case p.PDF != "":
+		pdf, err := decodeFile(p.PDF)
+		// The PDF header may follow a little junk; readers look in the first KiB.
+		if err != nil || !bytes.Contains(pdf[:min(len(pdf), 1024)], []byte("%PDF-")) {
+			return Part{}, errors.New("pdf must be a base64 PDF of at most 8 MiB")
+		}
+		return Part{Name: name, PDF: pdf}, nil
+	case p.Docx != "":
+		data, err := decodeFile(p.Docx)
+		if err != nil {
+			return Part{}, errors.New("docx must be a base64 Word file of at most 8 MiB")
+		}
+		text, err := docxText(data)
+		if err != nil {
+			return Part{}, errors.New("docx must be a Word (.docx) file with text in it")
+		}
+		return Part{Name: name, Text: text}, nil
+	default:
+		if !utf8.ValidString(p.Text) || utf8.RuneCountInString(p.Text) > MaxTextChars {
+			return Part{}, errors.New("text must be UTF-8 of at most 200000 characters")
+		}
+		return Part{Name: name, Text: p.Text}, nil
+	}
+}
+
+// decodeFile is base64 of at most MaxPDFBytes.
+func decodeFile(b64 string) ([]byte, error) {
+	if base64.StdEncoding.DecodedLen(len(b64)) > MaxPDFBytes+3 {
+		return nil, errors.New("too large")
+	}
+	data, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil || len(data) == 0 || len(data) > MaxPDFBytes {
+		return nil, errors.New("not a file")
+	}
+	return data, nil
 }
 
 // cacheKey is the SHA-256 of what decides the answer: the prompt version, the
@@ -185,12 +260,14 @@ func cacheKey(model string, doc Document) string {
 		h.Write([]byte(part))
 		h.Write([]byte{0})
 	}
-	if len(doc.PDF) > 0 {
-		h.Write([]byte("pdf\x00"))
-		h.Write(doc.PDF)
-	} else {
-		h.Write([]byte("text\x00"))
-		h.Write([]byte(doc.Text))
+	// Each part's kind, length and bytes, so the parts' boundaries are part of the key.
+	for _, p := range doc.Parts {
+		kind, data := "text", []byte(p.Text)
+		if len(p.PDF) > 0 {
+			kind, data = "pdf", p.PDF
+		}
+		fmt.Fprintf(h, "%s:%d:%s\x00", kind, len(data), p.Name)
+		h.Write(data)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

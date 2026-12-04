@@ -13,10 +13,19 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
-// Document is a syllabus to read: a PDF, or plain text.
-type Document struct {
+// Part is one file of a course's syllabus: a PDF, or plain text (a Word
+// file arrives here as its text).
+type Part struct {
+	// Name is the file's name, shown to the model as the document's title.
+	Name string
 	PDF  []byte
 	Text string
+}
+
+// Document is what is read in one go: the syllabus files of one course, such
+// as the lecture's and the seminar's.
+type Document struct {
+	Parts []Part
 	// Course is the course the student opened it from, a hint for documents
 	// that cover several courses.
 	Course string
@@ -45,6 +54,7 @@ Report only what the document states. When something is not stated, use null or 
 - gradingScale: the minimum percent of the course total for grades 5, 4, 3 and 2 on the Hungarian five-point scale (5 is the best, 1 is a fail). Convert other scales or point thresholds to percent. Leave it empty if the document does not give all four.
 - maxAbsences: the most classes a student may miss; minAttendancePercent: the attendance required in percent. null when not stated.
 - isSyllabus: false if the document contains no grading information at all.
+- Several documents may come from the same course (for example one from the lecture's Moodle page and one from the seminar's). Combine them into one set of rules for the whole course: the final grade, its parts and their weights. When they disagree, follow the one that is the official syllabus or the more specific one. Documents without grading information (reading material, slides) are ignored.
 - notes: at most two short sentences on grading rules that do not fit the fields (for example "best 3 of 4 quizzes count"), or an empty string.`
 
 // Claude reads syllabi with the Claude API.
@@ -70,14 +80,22 @@ func (c *Claude) Model() string { return c.model }
 // Read asks the model for the document's rules.
 func (c *Claude) Read(ctx context.Context, doc Document) (Rules, error) {
 	ask := "Report how this course is graded."
+	if len(doc.Parts) > 1 {
+		ask = "These documents are from the same course. Report how the course is graded, combining them."
+	}
 	if course := strings.TrimSpace(doc.Course); course != "" {
 		ask += fmt.Sprintf(" If the document covers several courses, report the one named %q.", course)
 	}
 	var blocks []anthropic.ContentBlockParamUnion
-	if len(doc.PDF) > 0 {
-		blocks = append(blocks, anthropic.NewDocumentBlock(anthropic.Base64PDFSourceParam{Data: base64.StdEncoding.EncodeToString(doc.PDF)}))
-	} else {
-		blocks = append(blocks, anthropic.NewDocumentBlock(anthropic.PlainTextSourceParam{Data: doc.Text}))
+	for _, part := range doc.Parts {
+		block := anthropic.NewDocumentBlock(anthropic.PlainTextSourceParam{Data: part.Text})
+		if len(part.PDF) > 0 {
+			block = anthropic.NewDocumentBlock(anthropic.Base64PDFSourceParam{Data: base64.StdEncoding.EncodeToString(part.PDF)})
+		}
+		if name := strings.TrimSpace(part.Name); name != "" {
+			block.OfDocument.Title = anthropic.String(name)
+		}
+		blocks = append(blocks, block)
 	}
 	blocks = append(blocks, anthropic.NewTextBlock(ask))
 

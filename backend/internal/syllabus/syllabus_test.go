@@ -1,6 +1,8 @@
 package syllabus
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -23,10 +25,12 @@ type fakeReader struct {
 	calls atomic.Int32
 	rules Rules
 	err   error
+	last  atomic.Pointer[Document]
 }
 
-func (f *fakeReader) Read(context.Context, Document) (Rules, error) {
+func (f *fakeReader) Read(_ context.Context, doc Document) (Rules, error) {
 	f.calls.Add(1)
+	f.last.Store(&doc)
 	return f.rules, f.err
 }
 
@@ -102,6 +106,10 @@ func TestTheDocumentMustBeOneOfPDFOrText(t *testing.T) {
 		`{"text":"x","pdf":"JVBERi0="}`,
 		`{"pdf":"` + base64.StdEncoding.EncodeToString([]byte("not a pdf")) + `"}`,
 		`{"pdf":"%%%"}`,
+		`{"docx":"` + base64.StdEncoding.EncodeToString([]byte("not a zip")) + `"}`,
+		`{"documents":[{"text":"a"},{"text":"b"},{"text":"c"},{"text":"d"},{"text":"e"}]}`,
+		`{"documents":[{"text":"a"}],"text":"b"}`,
+		`{"documents":[{"text":"a","pdf":"JVBERi0="}]}`,
 	} {
 		scenario(t, newService(r, 5), body, http.StatusBadRequest, nil)
 	}
@@ -206,12 +214,60 @@ func TestTheSchemaRequiresEveryField(t *testing.T) {
 	require.Len(t, s.Required, len(s.Properties), "structured outputs need every property required")
 }
 
+func text(course string, texts ...string) Document {
+	doc := Document{Course: course}
+	for _, t := range texts {
+		doc.Parts = append(doc.Parts, Part{Text: t})
+	}
+	return doc
+}
+
 func TestTheCacheKeyDependsOnModelCourseAndDocument(t *testing.T) {
-	doc := Document{Text: "Midterm 30%", Course: "Marketing"}
+	doc := text("Marketing", "Midterm 30%")
 	k := cacheKey("m", doc)
-	require.Equal(t, k, cacheKey("m", Document{Text: "Midterm 30%", Course: "marketing"}))
+	require.Equal(t, k, cacheKey("m", text("marketing", "Midterm 30%")))
 	require.NotEqual(t, k, cacheKey("m2", doc))
-	require.NotEqual(t, k, cacheKey("m", Document{Text: "Midterm 30%", Course: "Finance"}))
-	require.NotEqual(t, k, cacheKey("m", Document{Text: "Midterm 31%", Course: "Marketing"}))
-	require.NotEqual(t, k, cacheKey("m", Document{PDF: []byte("Midterm 30%"), Course: "Marketing"}))
+	require.NotEqual(t, k, cacheKey("m", text("Finance", "Midterm 30%")))
+	require.NotEqual(t, k, cacheKey("m", text("Marketing", "Midterm 31%")))
+	require.NotEqual(t, k, cacheKey("m", Document{Parts: []Part{{PDF: []byte("Midterm 30%")}}, Course: "Marketing"}))
+	// Where one file ends and the next begins counts too.
+	require.NotEqual(t, cacheKey("m", text("x", "ab", "c")), cacheKey("m", text("x", "a", "bc")))
+	require.NotEqual(t, cacheKey("m", text("x", "Midterm 30%", "Final 70%")), k)
+}
+
+// wordFile is a minimal .docx with a paragraph and a one-row table.
+func wordFile(t *testing.T) []byte {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create("word/document.xml")
+	require.NoError(t, err)
+	_, err = w.Write([]byte(`<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` +
+		`<w:p><w:r><w:t>Assessment</w:t></w:r></w:p>` +
+		`<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Midterm</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>40%</w:t></w:r></w:p></w:tc></w:tr></w:tbl>` +
+		`<w:p><w:r><w:t xml:space="preserve">Final exam </w:t></w:r><w:r><w:t>60%</w:t></w:r></w:p>` +
+		`</w:body></w:document>`))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+func TestAWordFileIsReadAsItsText(t *testing.T) {
+	got, err := docxText(wordFile(t))
+	require.NoError(t, err)
+	require.Equal(t, "Assessment\nMidterm | 40%\nFinal exam 60%", got)
+}
+
+func TestTheLectureAndSeminarFilesAreReadTogether(t *testing.T) {
+	r := &fakeReader{rules: sampleRules()}
+	pdf := base64.StdEncoding.EncodeToString([]byte("%PDF-1.7 seminar"))
+	docx := base64.StdEncoding.EncodeToString(wordFile(t))
+	body := `{"course":"Law","documents":[{"name":"Syllabus.docx","docx":"` + docx + `"},{"name":"Seminar.pdf","pdf":"` + pdf + `"}]}`
+	scenario(t, newService(r, 5), body, http.StatusOK, nil)
+	require.EqualValues(t, 1, r.calls.Load(), "one model call for both files")
+	doc := r.last.Load()
+	require.Len(t, doc.Parts, 2)
+	require.Equal(t, "Syllabus.docx", doc.Parts[0].Name)
+	require.Contains(t, doc.Parts[0].Text, "Midterm | 40%")
+	require.Equal(t, "Seminar.pdf", doc.Parts[1].Name)
+	require.NotEmpty(t, doc.Parts[1].PDF)
 }

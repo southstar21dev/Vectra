@@ -73,20 +73,22 @@ hand the end-to-end sealed links over by QR. Migration 1700000018 adds the field
 
 ## Syllabus reading (`internal/syllabus`)
 
-The Course Hub can fill a course's grading rules from its syllabus: the app downloads the PDF from
-the student's Moodle and sends it to `POST /api/vectra/syllabus` (`{"pdf": "<base64>", "course":
-"<name>"}` or `{"text": ...}`). The server asks Claude for the graded parts and their shares, the
+The Course Hub can fill a course's grading rules from its syllabus: the app downloads the syllabus
+files from the student's Moodle (the lecture's and the seminar's, PDF or Word) and sends them to
+`POST /api/vectra/syllabus` as `{"documents": [{"name", "pdf" | "docx": "<base64>" | "text"}],
+"course": "<name>"}` (a single `{"pdf": ...}` or `{"text": ...}` still works). Word files are turned
+into text here (`docx.go`); up to four files are read together in one model call. The server asks Claude for the graded parts and their shares, the
 grade cutoffs and the absence limit (structured output, `syllabus.Rules`), cleans the answer and
 returns `{"rules", "cached"}`. The student checks and corrects the rules in the app before they are
 saved; nothing is applied from the server's answer alone.
 
 - **Cache:** answers are kept in `syllabus_rules` (migration 1700000019, superuser-only, no user
-  field) under the SHA-256 of the prompt version, model, course name and document, so a course's
+  field) under the SHA-256 of the prompt version, model, course name and files, so a course's
   syllabus is read once for all its students. The document itself is not stored.
 - **Limits:** `SyllabusPerUser` (15 a day per user) and `SyllabusUpstream` (400 a day overall) count
   model calls only; cache hits are free. Two requests for the same document share one call.
-- **Answers:** 503 without `VECTRA_ANTHROPIC_API_KEY`, 400 for a bad body (PDF over 8 MiB, not a
-  PDF, text over 200 000 characters), 429 over the limits, 422 when the model could not read it,
+- **Answers:** 503 without `VECTRA_ANTHROPIC_API_KEY`, 400 for a bad body (a file over 8 MiB or
+  16 MiB together, more than four files, not a PDF or .docx, text over 200 000 characters), 429 over the limits, 422 when the model could not read it,
   502 when the API could not be reached.
 
 ## Transit catalog (`/catalog/*.json`)
