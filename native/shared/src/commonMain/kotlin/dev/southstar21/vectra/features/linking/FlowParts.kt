@@ -1,6 +1,7 @@
 package dev.southstar21.vectra.features.linking
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -169,4 +170,14 @@ internal fun FlowActions(
             primary()
         }
     }
+}
+
+/** A radio circle for a row to pick from: an accent ring with a white centre once chosen. */
+@Composable
+internal fun FlowRadio(on: Boolean) {
+    val c = Vectra.colors
+    Box(
+        Modifier.size(22.dp).border(if (on) 6.dp else 1.5.dp, if (on) c.accentPrimary else c.borderSubtle, CircleShape)
+            .background(if (on) Color.White else Color.Transparent, CircleShape),
+    )
 }

@@ -1,86 +1,67 @@
 package dev.southstar21.vectra.features.coursetracker
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.PaddingValues
-import dev.southstar21.vectra.core.designsystem.components.BottomBar
-import dev.southstar21.vectra.core.designsystem.components.DateField
-import dev.southstar21.vectra.core.designsystem.components.ScrollBody
-import dev.southstar21.vectra.core.designsystem.components.SectionTitle
-import dev.southstar21.vectra.core.designsystem.components.SheetHeader
-import dev.southstar21.vectra.core.designsystem.components.SurfaceGutter
-import dev.southstar21.vectra.core.designsystem.components.DeleteRow
-import dev.southstar21.vectra.core.designsystem.components.FormField
-import dev.southstar21.vectra.core.designsystem.components.FormGroup
-import dev.southstar21.vectra.core.designsystem.components.PillRadio
-import dev.southstar21.vectra.core.designsystem.components.SelectOption
+import dev.southstar21.vectra.core.designsystem.components.ButtonSize
+import dev.southstar21.vectra.core.designsystem.components.ButtonVariant
+import dev.southstar21.vectra.core.designsystem.components.DatePickerSheet
 import dev.southstar21.vectra.core.designsystem.components.SheetInputHeight
-import dev.southstar21.vectra.core.designsystem.components.SwitchRow
+import dev.southstar21.vectra.core.designsystem.components.SheetSize
+import dev.southstar21.vectra.core.designsystem.components.VButton
+import dev.southstar21.vectra.core.designsystem.components.VIcon
 import dev.southstar21.vectra.core.designsystem.components.VInput
-import dev.southstar21.vectra.core.designsystem.components.VSelect
+import dev.southstar21.vectra.core.designsystem.components.VSheet
 import dev.southstar21.vectra.core.designsystem.components.VText
-import dev.southstar21.vectra.core.designsystem.components.VToggle
+import dev.southstar21.vectra.core.designsystem.components.formatLongDate
+import dev.southstar21.vectra.core.designsystem.icons.RemixIcons
+import dev.southstar21.vectra.core.designsystem.theme.Radius
+import dev.southstar21.vectra.core.designsystem.theme.Tracking
 import dev.southstar21.vectra.core.designsystem.theme.TypeScale
-import dev.southstar21.vectra.core.designsystem.theme.Palette
 import dev.southstar21.vectra.core.designsystem.theme.Vectra
 import dev.southstar21.vectra.core.designsystem.theme.Weight
-import dev.southstar21.vectra.core.designsystem.theme.glass
-import dev.southstar21.vectra.core.designsystem.theme.tnum
+import dev.southstar21.vectra.core.designsystem.theme.tappable
 import dev.southstar21.vectra.core.designsystem.theme.vtext
+import dev.southstar21.vectra.core.time.nowInBudapest
+import dev.southstar21.vectra.core.time.ymd
 import dev.southstar21.vectra.core.util.roundHalfUpToInt
-import kotlin.math.floor
-import kotlin.math.round
-import dev.southstar21.vectra.core.designsystem.theme.Radius
-import dev.southstar21.vectra.core.designsystem.components.VButton
-import dev.southstar21.vectra.core.designsystem.components.ButtonSize
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-
-private enum class ScoreMode { Points, Percent }
-
-private val ScoreOptions = listOf(SelectOption(ScoreMode.Points, "Points"), SelectOption(ScoreMode.Percent, "Percent"))
-
-private fun formatWeight(value: Double): String =
-    if (value == floor(value)) formatNumber(value) else (round(value * 10) / 10).toString()
-
-private fun draftNumber(value: Double?, fallback: String) = if (value != null && value.isFinite()) formatNumber(value) else fallback
-
-private fun round2(x: Double) = round(x * 100) / 100
+import dev.southstar21.vectra.features.linking.FlowActions
+import dev.southstar21.vectra.features.linking.FlowGutter
+import dev.southstar21.vectra.features.linking.FlowLabel
+import dev.southstar21.vectra.features.linking.FlowNav
+import kotlinx.datetime.LocalDate
 
 /**
- * [value] in the other score mode: points to a percentage of [max], or back. Null when either
- * is not a usable number, so the field keeps what it had.
- */
-internal fun convertScore(value: String, max: String, toPercent: Boolean): String? {
-    val v = parseFiniteNumber(value)
-    val m = parseFiniteNumber(max)?.takeIf { it > 0 }
-    if (v == null || m == null) return null
-    return formatNumber(round2(if (toPercent) v / m * 100 else v / 100 * m))
-}
-
-/**
- * Add or edit an assessment: name and date, the
- * score as points or percent with a live grade hint, weight, must-pass rule,
- * notes. The form is re-created for each opening (or each edited item).
+ * Log a result, or change one: what it was, what you got and when, in a floating sheet as tall as
+ * its content. Adding, the syllabus's parts still to log are listed ([logSuggestions]), so most
+ * results are a tap and a score; "Something else" (or a course with no syllabus) types a name. An
+ * empty score means not graded yet. The rules (must-pass, whether it counts, its part) come from
+ * the syllabus and stay as they were on an item being edited. No grade is shown for one result.
  */
 @Composable
 internal fun AddAssessmentDialog(
@@ -92,396 +73,258 @@ internal fun AddAssessmentDialog(
     onDelete: (() -> Unit)?,
     useWeightedCategories: Boolean,
     courseName: String?,
-    projectedPercentage: Double?,
-    estimatedGrade: Int?,
-    gradingScale: List<GradingScaleTier>?,
+    /** What is logged so far, to tell which parts are still to log. */
+    assessments: List<AssessmentItem>,
     existingWeightTotal: Double,
     online: Boolean,
     toast: UndoToastState,
-    /** The syllabus's parts, which say whether a mock exam counts. */
     components: List<GradeComponent> = emptyList(),
-    /** For a new item: the part it is logged in (tapped in Graded parts), its name filled in from it. */
+    /** For a new item: the part tapped in Graded parts, picked from the start. */
     preset: GradeComponent? = null,
 ) {
     val generation = rememberOpenGeneration(open)
-    TrackerSheetDialog(open, onDismiss, if (item != null) "Edit assessment" else "Add assessment", onExited) {
+    VSheet(open, onDismiss, title = item?.name ?: "Log a result", onExited = onExited, floating = true, size = SheetSize.Fit) {
         key(generation, item?.id) {
-            AssessmentForm(onDismiss, item, onSave, onDelete, useWeightedCategories, courseName, projectedPercentage, estimatedGrade, gradingScale, existingWeightTotal, online, toast, components, preset)
+            val today = remember { nowInBudapest().date }
+            // Adding: the parts still to log, and the one tapped in Graded parts even when it looks done.
+            val options = remember(assessments, components, preset) {
+                if (item != null) return@remember emptyList()
+                val left = logSuggestions(assessments, components)
+                if (preset == null || left.any { it.part.id == preset.id }) left else listOf(LogSuggestion(preset.name, preset, preset.maxPoints)) + left
+            }
+            val draft = remember { AssessmentDraft(item, options, preset, today) }
+            AssessmentForm(draft, onDismiss, onSave, onDelete, useWeightedCategories, courseName, existingWeightTotal, online, toast, components)
         }
     }
 }
 
-/** sheet-form FormField with a rich hint (the core one takes plain text). */
-@Composable
-private fun RichField(label: String, error: String? = null, hint: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    val c = Vectra.colors
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        VText(label, style = vtext(TypeScale.Caption, Weight.Semibold), color = c.textSecondary)
-        content()
-        when {
-            error != null -> VText(error, style = vtext(TypeScale.Caption, Weight.Semibold), color = c.tints.red.text)
-            hint != null -> hint()
+/** What the sheet holds while it is open, before Save. */
+@Stable
+private class AssessmentDraft(val item: AssessmentItem?, val options: List<LogSuggestion>, preset: GradeComponent?, val today: LocalDate) {
+    val editing get() = item != null
+    var picked by mutableStateOf(preset?.let { p -> options.firstOrNull { it.part.id == p.id } })
+    /** A name typed by hand: always when editing or when there is nothing to pick from. */
+    var typing by mutableStateOf(editing || options.isEmpty())
+    var name by mutableStateOf(item?.name.orEmpty())
+    var earned by mutableStateOf(if (item?.isScored == true) formatNumber(item.earnedPoints) else "")
+    var maxPoints by mutableStateOf((item?.maxPoints ?: picked?.maxPoints)?.let(::formatNumber).orEmpty())
+    var weight by mutableStateOf(item?.weightPercent?.let(::formatNumber).orEmpty())
+    var date by mutableStateOf(item?.date ?: if (editing) "" else today.ymd())
+    var nameError by mutableStateOf<String?>(null)
+    var maxError by mutableStateOf<String?>(null)
+
+    val finalName get() = (if (typing) name else picked?.name.orEmpty()).trim()
+    /** The part chosen from the list, or the edited item's own; a typed name goes where its name fits. */
+    val probe get() = AssessmentItem("probe", finalName, 0.0, 0.0, part = if (typing) item?.part else picked?.part?.name)
+    val earnedValue get() = parseFiniteNumber(earned)
+    val maxValue get() = parseFiniteNumber(maxPoints)?.takeIf { it > 0 }
+
+    fun pick(s: LogSuggestion) {
+        val previousMax = picked?.maxPoints
+        picked = s
+        typing = false
+        nameError = null
+        // Out of what this one is likely worth, unless a maximum was typed by hand.
+        if (maxPoints.isBlank() || parseFiniteNumber(maxPoints) == previousMax) {
+            maxPoints = s.maxPoints?.let(::formatNumber).orEmpty()
+            maxError = null
         }
     }
-}
 
-/** NUMBER_FIELD_CLASS: the sheet input, centred, black weight, tabular figures. */
-@Composable
-private fun NumberField(
-    value: String,
-    onChange: (String) -> Unit,
-    onCommit: () -> Unit,
-    modifier: Modifier = Modifier,
-    ink: Color = Vectra.colors.textPrimary,
-    placeholder: String? = null,
-    label: String? = null,
-    invalid: Boolean = false,
-) {
-    val shape = Radius.Control
-    Box(modifier.height(SheetInputHeight).glass(shape, hairlineInLight = true)) {
-        DraftField(
-            value = value,
-            onValueChange = onChange,
-            onCommit = onCommit,
-            modifier = Modifier.fillMaxWidth().height(SheetInputHeight),
-            style = vtext(TypeScale.BodyLarge, Weight.Black).tnum(),
-            color = ink,
-            shape = shape,
-            background = Color.Transparent,
-            border = if (invalid) Palette.Rose500.copy(alpha = 0.5f) else null,
-            placeholder = placeholder,
-            contentDescription = label,
+    /** The item to save, or null after flagging what is missing. */
+    fun build(components: List<GradeComponent>, showWeight: Boolean): AssessmentItem? {
+        val n = finalName
+        if (n.isEmpty()) nameError = if (typing) "Give it a name, like “Quiz 4” or “Midterm”." else "Pick one, or choose Something else."
+        val max = maxValue
+        if (max == null) maxError = "How many points was it out of?"
+        if (n.isEmpty() || max == null) return null
+        val score = earnedValue?.let { clampNumber(it, 0.0, 10000.0) }
+        return (item ?: AssessmentItem(genId(), n, 0.0, 0.0)).copy(
+            name = n,
+            earnedPoints = score ?: 0.0,
+            maxPoints = clampNumber(max, 0.1, 10000.0),
+            isCompleted = score != null,
+            date = date.nonEmpty(),
+            weightPercent = if (showWeight) parseFiniteNumber(weight)?.let { clampNumber(it, 0.0, 100.0) } else item?.weightPercent,
+            // Only a part the syllabus still has; a renamed or dropped one falls back to the name.
+            part = chosenPart(probe, components)?.name,
         )
     }
 }
 
 @Composable
 private fun ColumnScope.AssessmentForm(
+    draft: AssessmentDraft,
     onClose: () -> Unit,
-    item: AssessmentItem?,
     onSave: (AssessmentItem) -> Unit,
     onDelete: (() -> Unit)?,
     useWeightedCategories: Boolean,
     courseName: String?,
-    projectedPercentage: Double?,
-    estimatedGrade: Int?,
-    gradingScale: List<GradingScaleTier>?,
     existingWeightTotal: Double,
     online: Boolean,
     toaster: UndoToastState,
     components: List<GradeComponent>,
-    preset: GradeComponent?,
 ) {
-    val c = Vectra.colors
-    val editing = item != null
-    val fromPart = preset?.takeIf { item == null }
-    var name by remember { mutableStateOf(item?.name ?: fromPart?.name.orEmpty()) }
-    // The part chosen by hand; null: the one its name fits.
-    var part by remember { mutableStateOf(item?.part ?: fromPart?.name) }
-    var date by remember { mutableStateOf(item?.date.orEmpty()) }
-    var mode by remember { mutableStateOf(ScoreMode.Points) }
-    var earned by remember { mutableStateOf(draftNumber(item?.earnedPoints, "0")) }
-    var maxPoints by remember { mutableStateOf(draftNumber(item?.maxPoints ?: fromPart?.maxPoints, "20")) }
-    var percentage by remember { mutableStateOf("85") }
-    var weight by remember { mutableStateOf(draftNumber(item?.weightPercent, "")) }
-    var mustPass by remember { mutableStateOf(item?.isMustPass ?: false) }
-    var minPassPoints by remember { mutableStateOf(draftNumber(item?.minPassPoints, "10")) }
-    var minPassPercent by remember { mutableStateOf("50") }
-    var completed by remember { mutableStateOf(item?.isScored ?: true) }
-    var notes by remember { mutableStateOf(item?.notes.orEmpty()) }
-    // Until the switch is touched, it follows the name: "Mock exam" starts off, "Midterm" on.
-    var countsSet by remember { mutableStateOf(item?.counts) }
-    val counts = countsSet ?: countsByDefault(name, components, part)
-    val probe = AssessmentItem("probe", name.trim(), 0.0, 0.0, part = part)
-    val chosen = chosenPart(probe, components)
-    val byName = componentFor(probe.copy(part = null), components)
-    var nameError by remember { mutableStateOf<String?>(null) }
-    var maxError by remember { mutableStateOf<String?>(null) }
-
-    val maxParsed = parseFiniteNumber(maxPoints)
-
-    // Commit-on-blur: drafts stay unclamped while typing; commits clamp and normalise.
-    fun commitMax() {
-        val p = parseFiniteNumber(maxPoints)
-        if (p == null || p <= 0) {
-            maxError = "Enter the maximum points for this assessment (e.g. 20)."
-            return
-        }
-        maxError = null
-        maxPoints = formatNumber(clampNumber(p, 0.1, 10000.0))
-    }
-    fun commitEarned() { earned = parseFiniteNumber(earned)?.let { formatNumber(clampNumber(it, 0.0, 10000.0)) } ?: "0" }
-    fun commitPercentage() { percentage = parseFiniteNumber(percentage)?.let { formatNumber(clampNumber(it, 0.0, 200.0)) } ?: "0" }
-    fun commitWeight() { weight = parseFiniteNumber(weight)?.let { formatNumber(clampNumber(it, 0.0, 100.0)) } ?: "" }
-    fun commitMinPass() {
-        if (mode == ScoreMode.Percent) {
-            minPassPercent = parseFiniteNumber(minPassPercent)?.let { formatNumber(clampNumber(it, 0.0, 100.0)) } ?: "50"
-        } else {
-            minPassPoints = parseFiniteNumber(minPassPoints)?.let { formatNumber(clampNumber(it, 0.0, maxParsed ?: 10000.0)) } ?: ""
-        }
-    }
-
-    // Switching how the score is entered carries the values across, so a save from Percent
-    // never stores the placeholder's 85% (audit 04 #19).
-    fun switchMode(next: ScoreMode) {
-        if (next == mode) return
-        val toPercent = next == ScoreMode.Percent
-        if (toPercent) {
-            convertScore(earned, maxPoints, true)?.let { percentage = it }
-            convertScore(minPassPoints, maxPoints, true)?.let { minPassPercent = it }
-        } else {
-            convertScore(percentage, maxPoints, false)?.let { earned = it }
-            convertScore(minPassPercent, maxPoints, false)?.let { minPassPoints = it }
-        }
-        mode = next
-    }
+    val probe = draft.probe
+    // A part's share is the syllabus's: only an item outside one needs a weight of its own. Nothing
+    // chosen yet is no item at all.
+    val chosen = draft.typing || draft.picked != null
+    val showWeight = useWeightedCategories && chosen && (chosenPart(probe, components) ?: componentFor(probe, components))?.weightPercent == null
 
     fun submit() {
-        val trimmed = name.trim()
-        if (trimmed.isEmpty()) {
-            nameError = "Name this assessment, e.g. “Midterm Exam 1” or “ZH 2”."
-            return
-        }
-        nameError = null
-        val max = parseFiniteNumber(maxPoints)
-        if (max == null || max <= 0) {
-            maxError = "Enter the maximum points for this assessment (e.g. 20)."
-            return
-        }
-        maxError = null
-        val maxClamped = clampNumber(max, 0.1, 10000.0)
-        val earnedValue: Double
-        var minPass: Double? = null
-        if (mode == ScoreMode.Percent) {
-            val pct = clampNumber(parseFiniteNumber(percentage) ?: 0.0, 0.0, 200.0)
-            earnedValue = round2(pct / 100 * maxClamped)
-            if (mustPass) minPass = round2(clampNumber(parseFiniteNumber(minPassPercent) ?: 50.0, 0.0, 100.0) / 100 * maxClamped)
-        } else {
-            earnedValue = clampNumber(parseFiniteNumber(earned) ?: 0.0, 0.0, 10000.0)
-            // Blank means "half the points" of this assessment's own max.
-            if (mustPass) minPass = clampNumber(parseFiniteNumber(minPassPoints) ?: (maxClamped * 0.5), 0.0, maxClamped)
-        }
-        val w = if (weight.trim().isEmpty()) null else clampNumber(parseFiniteNumber(weight) ?: 0.0, 0.0, 100.0)
-        onSave(
-            (item ?: AssessmentItem(genId(), trimmed, 0.0, 0.0)).copy(
-                name = trimmed,
-                earnedPoints = earnedValue,
-                maxPoints = maxClamped,
-                weightPercent = w,
-                isMustPass = mustPass,
-                minPassPoints = minPass,
-                isCompleted = completed,
-                date = date.nonEmpty(),
-                notes = notes.trim().nonEmpty(),
-                counts = storedCounts(trimmed, counts, components, part),
-                // Only a part the syllabus has; a renamed or dropped one falls back to the name.
-                part = chosen?.name,
-            ),
-        )
+        val next = draft.build(components, showWeight) ?: return
+        onSave(next)
+        val result = if (next.isScored) "${formatScore(next.earnedPoints)} / ${formatScore(next.maxPoints)} pts" else "not graded yet"
         toaster.success(
-            if (editing) "Assessment updated" else "Assessment saved",
-            "$trimmed, ${formatNumber(earnedValue)} / ${formatNumber(maxClamped)} pts${if (online) "" else ", saved on this device, syncs when online"}",
+            if (draft.editing) "Assessment updated" else "Result logged",
+            "${next.name}, $result${if (online) "" else ", saved on this device, syncs when online"}",
         )
         onClose()
     }
 
-    // Live readouts -------------------------------------------------------------
-    val calculatedPoints = round2((parseFiniteNumber(percentage) ?: 0.0) / 100 * (maxParsed?.takeIf { it != 0.0 } ?: 20.0))
-    val scorePercent: Double? = if (mode == ScoreMode.Percent) parseFiniteNumber(percentage)?.let { clampNumber(it, 0.0, 200.0) }
-    else {
-        val e = parseFiniteNumber(earned)
-        if (e == null || maxParsed == null || maxParsed <= 0) null else clampNumber(e / maxParsed * 100, 0.0, 200.0)
-    }
-    val scaleHint = if (scorePercent == null || gradingScale.isNullOrEmpty()) null else {
-        val g = estimateGrade(scorePercent, gradingScale)
-        val cutoff = gradingScale.sortedByDescending { it.minPercentage }.firstOrNull { it.grade == g }
-        "Grade $g${if (cutoff != null) " (≥${formatNumber(cutoff.minPercentage)}%)" else ""}"
-    }
-    // Over 100% is allowed (bonus points) but usually a typo: say so gently.
-    val overMax = scorePercent != null && if (mode == ScoreMode.Percent) (parseFiniteNumber(percentage) ?: 0.0) > 100
-    else (parseFiniteNumber(earned) ?: 0.0) > (maxParsed ?: Double.POSITIVE_INFINITY)
-    val minThreshold = if (mode == ScoreMode.Percent) parseFiniteNumber(minPassPercent) else parseFiniteNumber(minPassPoints)
-    val scoreForCompare = if (mode == ScoreMode.Percent) parseFiniteNumber(percentage) else parseFiniteNumber(earned)
-    val belowMinPass = mustPass && minThreshold != null && minThreshold > 0 && scoreForCompare != null && scoreForCompare < minThreshold
-    val weightProjected = existingWeightTotal + (parseFiniteNumber(weight) ?: 0.0)
-
-    val subtitle = buildList {
-        if (!courseName.isNullOrEmpty()) add(courseName)
-        if (estimatedGrade != null) add("Projected Grade $estimatedGrade${projectedPercentage?.let { " (${roundHalfUpToInt(it)}%)" } ?: ""}")
-    }.joinToString(", ").ifEmpty { null }
-
-    val overMaxHint: @Composable () -> Unit = {
-        VText("More than the maximum. Fine for bonus points, otherwise check for a typo.", style = vtext(TypeScale.Caption), color = c.tints.amber.text)
-    }
-    val scaleHintText: @Composable (prefix: String?) -> Unit = { prefix ->
-        VText(
-            buildAnnotatedString {
-                if (prefix != null) append(prefix)
-                if (scaleHint != null) {
-                    if (prefix != null) append(", ")
-                    withStyle(SpanStyle(fontWeight = Weight.Semibold, color = c.textPrimary)) { append(scaleHint) }
-                    append(" on your scale")
-                }
-            },
-            style = vtext(TypeScale.Caption),
-            color = c.textMuted,
-        )
-    }
-
-    SheetHeader(if (editing) "Edit assessment" else "Add assessment", onClose, subtitle = subtitle)
-    ScrollBody(
-        scrollState = rememberScrollState(),
-        fadeBottom = false,
-        contentPadding = PaddingValues(start = SurfaceGutter, end = SurfaceGutter, top = 12.dp, bottom = 24.dp),
-    ) {
-      Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SectionTitle("Assessment")
-            FormGroup(rows = buildList {
-                add {
-                    FormField("Name", error = nameError) {
-                        VInput(name, { name = it; if (nameError != null) nameError = null }, placeholder = "Midterm 1, ZH 2, homework…", height = SheetInputHeight, textSize = TypeScale.BodyLarge)
-                    }
-                }
-                add { FormField("Date", hint = "Optional. Shown next to the name in the list.") { DateField(date, { date = it }, title = "Date", onClear = { date = "" }) } }
-                if (components.isNotEmpty()) add { PartField(chosen, byName, components) { part = it } }
-            })
+    FlowNav(null)
+    SheetTitle(draft.item?.name ?: "Log a result", courseName, onDelete)
+    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+        NameSection(draft)
+        Spacer(Modifier.height(18.dp))
+        ScoreSection(draft)
+        if (showWeight) {
+            Spacer(Modifier.height(18.dp))
+            WeightSection(draft, existingWeightTotal)
         }
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SectionTitle("Score")
-            FormGroup(rows = listOf(
-                { FormField("Enter it as") { PillRadio(mode, ScoreOptions, ::switchMode) } },
-                {
-                    if (mode == ScoreMode.Percent) {
-                        RichField("Result", error = maxError, hint = { if (overMax) overMaxHint() else scaleHintText("${formatNumber(calculatedPoints)} / ${formatNumber(maxParsed?.takeIf { it != 0.0 } ?: 20.0)} pts") }) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                NumberField(percentage, { percentage = normalizeDecimalInput(it).take(6) }, ::commitPercentage, Modifier.weight(1f), c.tints.emerald.text, "85", "Score percentage")
-                                VText("% of", style = vtext(TypeScale.Body, Weight.Semibold), color = c.textSecondary)
-                                NumberField(maxPoints, { maxPoints = normalizeDecimalInput(it).take(8); maxError = null }, ::commitMax, Modifier.weight(1f), placeholder = "20", label = "Maximum points", invalid = maxError != null)
-                                VText("pts", style = vtext(TypeScale.Body, Weight.Semibold), color = c.textSecondary)
-                            }
-                        }
-                    } else {
-                        RichField("Result", error = maxError, hint = {
-                            when {
-                                overMax -> overMaxHint()
-                                scaleHint != null -> scaleHintText(null)
-                                else -> VText("Points earned out of the maximum.", style = vtext(TypeScale.Caption), color = c.textMuted)
-                            }
-                        }) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                NumberField(earned, { earned = normalizeDecimalInput(it).take(8) }, ::commitEarned, Modifier.weight(1f), c.tints.emerald.text, label = "Points earned")
-                                VText("/", style = vtext(TypeScale.Body, Weight.Semibold), color = c.textSecondary)
-                                NumberField(maxPoints, { maxPoints = normalizeDecimalInput(it).take(8); maxError = null }, ::commitMax, Modifier.weight(1f), label = "Maximum points", invalid = maxError != null)
-                                VText("pts", style = vtext(TypeScale.Body, Weight.Semibold), color = c.textSecondary)
-                            }
-                        }
-                    }
-                },
-                {
-                    SwitchRow("Already scored", description = "Off for an upcoming assessment you are planning for.") {
-                        VToggle(completed, { completed = it }, label = "Already scored")
-                    }
-                },
-            ))
-        }
-        // A part's share is the syllabus's: an item in one needs no weight of its own.
-        if (useWeightedCategories && (chosen ?: byName)?.weightPercent == null) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SectionTitle("Weight")
-                FormGroup(rows = listOf({
-                    RichField("Share of the final grade", hint = {
-                        if (weightProjected > 100) {
-                            VText("Over 100% in total. Double-check the weights on your syllabus.", style = vtext(TypeScale.Caption, Weight.Semibold), color = c.tints.amber.text)
-                        } else {
-                            VText(
-                                if (existingWeightTotal > 0) "Other assessments add up to ${formatWeight(existingWeightTotal)}%. With this one: ${formatWeight(weightProjected)}%."
-                                else "With this one the weights add up to ${formatWeight(weightProjected)}%.",
-                                style = vtext(TypeScale.Caption),
-                                color = c.textMuted,
-                            )
-                        }
-                    }) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            NumberField(weight, { weight = normalizeDecimalInput(it).take(5) }, ::commitWeight, Modifier.widthIn(max = 112.dp).weight(1f, fill = false), placeholder = "25")
-                            VText("%", style = vtext(TypeScale.Body, Weight.Semibold), color = c.textSecondary)
-                        }
-                    }
-                }))
-            }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SectionTitle("Rules")
-            FormGroup(rows = buildList {
-                add {
-                    SwitchRow(
-                        "Counts toward the grade",
-                        description = if (isPracticeName(name)) "Mock and practice exams don't, unless your syllabus says so." else "Off for practice that isn't graded.",
-                    ) {
-                        VToggle(counts, { countsSet = it }, label = "Counts toward the grade")
-                    }
-                }
-                add {
-                    SwitchRow("Must pass", description = "A minimum score here is needed to pass the course.") {
-                        VToggle(mustPass, { mustPass = it }, label = "Must pass")
-                    }
-                }
-                if (mustPass) add {
-                    RichField(
-                        if (mode == ScoreMode.Percent) "Minimum to pass" else "Minimum points to pass",
-                        error = if (belowMinPass) "This score is below the minimum, so the course counts as Grade 1 until it improves." else null,
-                        hint = {
-                            VText(
-                                if (mode == ScoreMode.Percent) "Of this assessment." else "Out of ${maxParsed?.let(::formatNumber) ?: maxPoints} pts.",
-                                style = vtext(TypeScale.Caption),
-                                color = c.textMuted,
-                            )
-                        },
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            NumberField(
-                                if (mode == ScoreMode.Percent) minPassPercent else minPassPoints,
-                                { raw -> val n = normalizeDecimalInput(raw).take(8); if (mode == ScoreMode.Percent) minPassPercent = n else minPassPoints = n },
-                                ::commitMinPass,
-                                Modifier.widthIn(max = 112.dp).weight(1f, fill = false),
-                                ink = if (belowMinPass) c.tints.red.text else c.textPrimary,
-                                placeholder = if (mode == ScoreMode.Percent) "50" else "10",
-                                invalid = belowMinPass,
-                            )
-                            VText(if (mode == ScoreMode.Percent) "%" else "pts", style = vtext(TypeScale.Body, Weight.Semibold), color = c.textSecondary)
-                        }
-                    }
-                }
-            })
-        }
-        FormGroup(rows = listOf({
-            FormField("Notes") {
-                VInput(notes, { notes = it }, placeholder = "Open book, in-class paper quiz…", height = SheetInputHeight, textSize = TypeScale.BodyLarge)
-            }
-        }))
-        if (editing && onDelete != null) DeleteRow("Delete assessment", onDelete)
-      }
+        Spacer(Modifier.height(14.dp))
+        WhenRow(draft)
     }
-    BottomBar {
-        VButton(if (editing) "Save changes" else "Add assessment", ::submit, Modifier.fillMaxWidth(), size = ButtonSize.Lg)
+    FlowActions(secondary = { VButton("Cancel", onClose, Modifier.weight(1f), ButtonVariant.Outline, ButtonSize.Lg) }) {
+        VButton(if (draft.editing) "Save" else "Add", ::submit, Modifier.weight(1f), ButtonVariant.Primary, ButtonSize.Lg)
     }
 }
 
-/** Which graded part an item counts in: the one its name fits, or one picked by hand. */
+/** The big title (the result's name, or "Log a result"), the course under it, delete on the right. */
 @Composable
-private fun PartField(chosen: GradeComponent?, byName: GradeComponent?, components: List<GradeComponent>, onPick: (String?) -> Unit) {
-    val auto = SelectOption<String?>(
-        null,
-        byName?.let { "${it.name}, by its name" } ?: "None, not in a graded part",
-        subtitle = if (byName != null) "Follows the name if you change it" else "No part's name fits this one",
-    )
-    val options = listOf(auto) + components.map { p ->
-        SelectOption<String?>(p.name, p.name, trailingText = p.weightPercent?.let { "${formatNumber(it)}%" } ?: p.maxPoints?.let { "${formatNumber(it)} pts" })
+private fun SheetTitle(title: String, courseName: String?, onDelete: (() -> Unit)?) {
+    val c = Vectra.colors
+    Row(Modifier.fillMaxWidth().padding(start = FlowGutter, end = 12.dp, bottom = 16.dp), verticalAlignment = Alignment.Top) {
+        Column(Modifier.weight(1f).padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            VText(title, Modifier.semantics { heading() }, vtext(TypeScale.Headline, Weight.Extrabold, Tracking.Heading), c.textPrimary, maxLines = 2)
+            if (!courseName.isNullOrEmpty()) VText(courseName, style = vtext(TypeScale.Body), color = c.textSecondary, maxLines = 1)
+        }
+        if (onDelete != null) {
+            VButton(onDelete, variant = ButtonVariant.Ghost, size = ButtonSize.Icon, contentDescription = "Delete assessment") {
+                VIcon(RemixIcons.DeleteBinLine, size = 20.dp, tint = c.textSecondary)
+            }
+        }
     }
-    FormField(
-        "Graded part",
-        hint = "For a part your teacher grades but doesn't post on Moodle, or one its name doesn't match.",
+}
+
+/** "What was it?": the parts still to log and Something else, or a name typed in. */
+@Composable
+private fun NameSection(draft: AssessmentDraft) {
+    val c = Vectra.colors
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(draft.typing) {
+        // Chose Something else: straight to typing the name.
+        if (draft.typing && !draft.editing && draft.options.isNotEmpty()) focus.requestFocus()
+    }
+    FlowLabel("What was it?")
+    if (draft.options.isNotEmpty()) {
+        draft.options.forEachIndexed { i, s ->
+            if (i > 0) ChoiceHairline()
+            ChoiceRow(s.name, suggestionDetail(s), selected = !draft.typing && draft.picked == s) { draft.pick(s) }
+        }
+        ChoiceHairline()
+        ChoiceRow("Something else", null, selected = draft.typing) {
+            draft.typing = true
+            draft.nameError = null
+        }
+    }
+    if (draft.typing) {
+        VInput(
+            draft.name,
+            { draft.name = it; draft.nameError = null },
+            Modifier.padding(horizontal = FlowGutter).padding(top = if (draft.options.isEmpty()) 6.dp else 0.dp, bottom = 4.dp).focusRequester(focus),
+            placeholder = "Quiz 4, Midterm, Essay",
+            height = SheetInputHeight,
+            textSize = TypeScale.BodyLarge,
+        )
+    }
+    draft.nameError?.let { SheetNote(it, c.tints.red.text) }
+}
+
+/** "What did you get?": points out of the maximum; empty points mean not graded yet. */
+@Composable
+private fun ScoreSection(draft: AssessmentDraft) {
+    val c = Vectra.colors
+    FlowLabel("What did you get?")
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = FlowGutter).padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        VSelect(chosen?.name, options, onPick, Modifier.fillMaxWidth(), title = "Counts in")
+        ScoreBox(draft.earned, { draft.earned = it }, "Your points", Modifier.weight(1f), placeholder = "-")
+        VText("out of", style = vtext(TypeScale.Body, Weight.Semibold), color = c.textSecondary)
+        ScoreBox(draft.maxPoints, { draft.maxPoints = it; draft.maxError = null }, "Out of", Modifier.weight(1f), invalid = draft.maxError != null)
     }
+    val earned = draft.earnedValue
+    val max = draft.maxValue
+    when {
+        draft.maxError != null -> SheetNote(draft.maxError!!, c.tints.red.text)
+        earned != null && max != null && earned > max -> SheetNote("More than the maximum. Fine for bonus points, otherwise check for a typo.", c.tints.amber.text)
+        earned != null && max != null -> SheetNote("That's ${roundHalfUpToInt(earned / max * 100)}%.", c.textMuted)
+        earned == null -> SheetNote(if (draft.editing) "Not graded yet." else "No result yet? Leave it empty and add it later.", c.textMuted)
+    }
+}
+
+/** A weighted course's item outside any syllabus part: its own share of the grade. */
+@Composable
+private fun WeightSection(draft: AssessmentDraft, existingWeightTotal: Double) {
+    val c = Vectra.colors
+    FlowLabel("Share of the final grade")
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = FlowGutter).padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ScoreBox(draft.weight, { draft.weight = it.take(5) }, "Share of the final grade", Modifier.widthIn(max = 112.dp), placeholder = "25")
+        VText("%", style = vtext(TypeScale.Body, Weight.Semibold), color = c.textSecondary)
+    }
+    val total = existingWeightTotal + (parseFiniteNumber(draft.weight) ?: 0.0)
+    if (total > 100) SheetNote("Over 100% in total. Check the weights on your syllabus.", c.tints.amber.text)
+    else SheetNote("With this one the weights add up to ${formatNumber(total)}%.", c.textMuted)
+}
+
+/** "When?" with the day in the accent on the right; tapping it opens the calendar. */
+@Composable
+private fun WhenRow(draft: AssessmentDraft) {
+    val c = Vectra.colors
+    var open by remember { mutableStateOf(false) }
+    val parsed = runCatching { LocalDate.parse(draft.date) }.getOrNull()
+    val accent = c.tints.purple.text
+    Row(Modifier.fillMaxWidth().padding(start = FlowGutter, end = FlowGutter - 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        VText("When?", Modifier.weight(1f), vtext(TypeScale.Meta13, Weight.Bold), c.textSecondary)
+        Row(
+            Modifier.clip(Radius.Control).tappable(role = Role.Button) { open = true }.padding(horizontal = 6.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            VText(
+                when (parsed) {
+                    null -> "Add a date"
+                    draft.today -> "Today"
+                    else -> formatLongDate(parsed)
+                },
+                style = vtext(TypeScale.Body, Weight.Bold),
+                color = accent,
+            )
+            VIcon(RemixIcons.ArrowDownSLine, size = 18.dp, tint = accent)
+        }
+    }
+    DatePickerSheet(
+        open = open,
+        title = "When?",
+        selected = parsed,
+        onDismiss = { open = false },
+        onPick = { draft.date = it.ymd(); open = false },
+        onClear = { draft.date = ""; open = false },
+    )
 }

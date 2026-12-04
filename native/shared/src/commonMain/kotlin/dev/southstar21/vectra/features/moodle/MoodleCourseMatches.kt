@@ -1,7 +1,6 @@
 package dev.southstar21.vectra.features.moodle
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,9 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -42,6 +39,7 @@ import dev.southstar21.vectra.features.linking.FlowEyebrow
 import dev.southstar21.vectra.features.linking.FlowHairline
 import dev.southstar21.vectra.features.linking.FlowLabel
 import dev.southstar21.vectra.features.linking.FlowNav
+import dev.southstar21.vectra.features.linking.FlowRadio
 import dev.southstar21.vectra.features.linking.FlowRow
 import dev.southstar21.vectra.features.linking.FlowTitle
 import dev.southstar21.vectra.features.schedule.ScheduleEvent
@@ -178,15 +176,5 @@ private fun PickRow(title: String, subtitle: String?, selected: Boolean, leading
         subtitle,
         Modifier.semantics { this.selected = selected }.tappable(role = Role.RadioButton, onClick = onClick),
         leading = leading,
-    ) { Radio(selected) }
-}
-
-@Composable
-private fun Radio(on: Boolean) {
-    val c = Vectra.colors
-    Box(
-        Modifier.size(22.dp).border(if (on) 6.dp else 1.5.dp, if (on) c.accentPrimary else c.borderSubtle, CircleShape)
-            .background(if (on) Color.White else Color.Transparent, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {}
+    ) { FlowRadio(selected) }
 }
