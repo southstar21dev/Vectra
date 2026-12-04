@@ -19,6 +19,8 @@ class LogSuggestionsTest {
         assertEquals("ZH3", nextInSeries("ZH2"))
         assertEquals("Homework 10", nextInSeries("Homework 9 "))
         assertNull(nextInSeries("Midterm"))
+        assertNull(nextInSeries("Quiz 1: Chapter 3"), "a second number makes it a name")
+        assertNull(nextInSeries("Midterm 2026"), "a year is not a series")
     }
 
     @Test fun emptyPartsAndTheNextInASeriesAreOffered() {
@@ -33,6 +35,22 @@ class LogSuggestionsTest {
     @Test fun aLoggedPartWithoutANumberIsDoneAndARetakeIsNeverOffered() {
         val s = logSuggestions(listOf(item("Midterm", 50.0)), parts)
         assertEquals(listOf("Quizzes", "Final exam"), s.map { it.name })
+    }
+
+    @Test fun aSeriesGoesOnAfterItsHighestNumber() {
+        // The newest has no date (Moodle's items have none): the series still goes on after it.
+        val logged = listOf(item("Quiz 1", date = "2026-09-12"), item("Quiz 2"))
+        assertEquals("Quiz 3", logSuggestions(logged, parts).first().name)
+    }
+
+    @Test fun eachPieceOfASplitPartIsLoggedOnce() {
+        val midterms = GradeComponent("syllabus-2", "Midterm exams (2 x 45 points)", "exam", maxPoints = 90.0, keywords = listOf("midterm"))
+        val split = splitCombinedParts(listOf(midterms))
+        val first = AssessmentItem("a", "Midterm exam 1", 30.0, 45.0, isCompleted = true, part = "Midterm exam 1")
+        val s = logSuggestions(listOf(first), split)
+        assertEquals(listOf("Midterm exam 2"), s.map { it.name })
+        assertEquals("syllabus-2-2", s.single().part.id, "filed into the second midterm, not the first")
+        assertEquals(listOf(), logSuggestions(listOf(first, first.copy(id = "b", name = "Midterm exam 2", part = "Midterm exam 2")), split))
     }
 
     @Test fun noSyllabusNoSuggestions() {

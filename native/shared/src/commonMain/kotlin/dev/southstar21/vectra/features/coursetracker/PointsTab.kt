@@ -155,21 +155,24 @@ internal fun GradeScaleBar(scale: List<GradingScaleTier>, label: String, modifie
 
 /**
  * A score input holding its own draft while focused ("18." or a cleared field
- * can be typed through); every parseable draft commits as typed.
+ * can be typed through); every parseable draft commits as typed. A [blank] one
+ * (no score yet) starts empty, so typing does not add to a placeholder 0.
  */
 @Composable
-internal fun ScoreField(value: Double, min: Double, max: Double, label: String, onCommit: (Double) -> Unit) {
+internal fun ScoreField(value: Double, min: Double, max: Double, label: String, blank: Boolean = false, onCommit: (Double) -> Unit) {
     var draft by remember { mutableStateOf<String?>(null) }
+    val shown = if (blank) "" else formatScore(value)
     DraftField(
-        value = draft ?: formatScore(value),
+        value = draft ?: shown,
         onValueChange = { raw ->
             val next = normalizeDecimalInput(raw).take(7)
             draft = next
             parseFiniteNumber(next)?.let { onCommit(clampNumber(it, min, max)) }
         },
-        onFocus = { draft = formatScore(value) },
+        onFocus = { draft = shown },
         onCommit = { draft = null },
         modifier = Modifier.width(64.dp).height(40.dp),
+        placeholder = if (blank) "-" else null,
         style = vtext(15.sp to 20.sp, Weight.Black).tnum(),
         contentDescription = label,
     )
@@ -221,6 +224,11 @@ internal fun PointsTab(
     }
     // What isn't graded yet; points already lost on graded work are not "still open".
     val toCome = if (weighted) 100 - summary.gradedShare else maxOf(0.0, totalPoints - summary.scoredMax)
+    // Logged but without a score: never "All graded" while one is left, even when the points add up.
+    val ungraded = counted.count { !it.isScored }
+    // Weighted with no share known for anything (Moodle's items, before the syllabus gives weights):
+    // "0% of the grade secured" next to a grade would only contradict it, so that line waits.
+    val sharesUnknown = weighted && !byParts && counted.isNotEmpty() && counted.none { it.weightPercent != null }
     val weightTotal = assessments.filter { it.id != editing?.id }.sumOf { it.weightPercent ?: 0.0 }
     val hasGrades = assessments.isNotEmpty()
     // The grade for how the graded work went; the bar below shows how much of the course is secured.
@@ -285,7 +293,7 @@ internal fun PointsTab(
                     )
                 }
             }
-            Column(Modifier.padding(top = 18.dp).fillMaxWidth().topRule(c.borderSubtle).padding(top = 16.dp)) {
+            if (!sharesUnknown) Column(Modifier.padding(top = 18.dp).fillMaxWidth().topRule(c.borderSubtle).padding(top = 16.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     VText(
                         buildAnnotatedString {
@@ -304,6 +312,7 @@ internal fun PointsTab(
                             !hasGrades -> "Nothing logged"
                             weighted && toCome > 0 -> "${roundHalfUpToInt(toCome)}% still to come"
                             !weighted && toCome > 0 -> "${formatNumber(toCome)} pts still to come"
+                            ungraded > 0 -> "$ungraded not graded yet"
                             else -> "All graded"
                         },
                         Modifier.alignByBaseline(),

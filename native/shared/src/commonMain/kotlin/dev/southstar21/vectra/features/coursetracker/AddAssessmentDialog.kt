@@ -112,6 +112,8 @@ private class AssessmentDraft(val item: AssessmentItem?, val options: List<LogSu
     var date by mutableStateOf(item?.date ?: if (editing) "" else today.ymd())
     var nameError by mutableStateOf<String?>(null)
     var maxError by mutableStateOf<String?>(null)
+    /** A minus was typed in the points: scores are never below 0, so it was left out. */
+    var minusDropped by mutableStateOf(false)
 
     val finalName get() = (if (typing) name else picked?.name.orEmpty()).trim()
     /** The part chosen from the list, or the edited item's own; a typed name goes where its name fits. */
@@ -136,7 +138,7 @@ private class AssessmentDraft(val item: AssessmentItem?, val options: List<LogSu
         val n = finalName
         if (n.isEmpty()) nameError = if (typing) "Give it a name, like “Quiz 4” or “Midterm”." else "Pick one, or choose Something else."
         val max = maxValue
-        if (max == null) maxError = "How many points was it out of?"
+        if (max == null) maxError = if (parseFiniteNumber(maxPoints) == null) "How many points was it out of?" else "It has to be out of more than 0 points."
         if (n.isEmpty() || max == null) return null
         val score = earnedValue?.let { clampNumber(it, 0.0, 10000.0) }
         return (item ?: AssessmentItem(genId(), n, 0.0, 0.0)).copy(
@@ -261,7 +263,7 @@ private fun ScoreSection(draft: AssessmentDraft) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ScoreBox(draft.earned, { draft.earned = it }, "Your points", Modifier.weight(1f), placeholder = "-")
+        ScoreBox(draft.earned, { draft.earned = it; if (it.isEmpty()) draft.minusDropped = false }, "Your points", Modifier.weight(1f), placeholder = "-", onMinus = { draft.minusDropped = true })
         VText("out of", style = vtext(TypeScale.Body, Weight.Semibold), color = c.textSecondary)
         ScoreBox(draft.maxPoints, { draft.maxPoints = it; draft.maxError = null }, "Out of", Modifier.weight(1f), invalid = draft.maxError != null)
     }
@@ -269,6 +271,7 @@ private fun ScoreSection(draft: AssessmentDraft) {
     val max = draft.maxValue
     when {
         draft.maxError != null -> SheetNote(draft.maxError!!, c.tints.red.text)
+        draft.minusDropped -> SheetNote("Points can't be negative, so the minus was left out.", c.tints.amber.text)
         earned != null && max != null && earned > max -> SheetNote("More than the maximum. Fine for bonus points, otherwise check for a typo.", c.tints.amber.text)
         earned != null && max != null -> SheetNote("That's ${roundHalfUpToInt(earned / max * 100)}%.", c.textMuted)
         earned == null -> SheetNote(if (draft.editing) "Not graded yet." else "No result yet? Leave it empty and add it later.", c.textMuted)

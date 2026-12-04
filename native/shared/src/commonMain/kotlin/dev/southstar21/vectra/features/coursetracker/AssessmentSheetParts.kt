@@ -41,12 +41,17 @@ internal fun ScoreBox(
     modifier: Modifier = Modifier,
     placeholder: String? = null,
     invalid: Boolean = false,
+    /** A minus was typed: it is left out (no score is negative), and the sheet can say so. */
+    onMinus: () -> Unit = {},
 ) {
     val shape = Radius.Control
     Box(modifier.height(52.dp).glass(shape, hairlineInLight = true)) {
         DraftField(
             value = value,
-            onValueChange = { onChange(normalizeDecimalInput(it).take(8)) },
+            onValueChange = {
+                if ('-' in it || '\u2212' in it) onMinus()
+                onChange(normalizeDecimalInput(it).take(8))
+            },
             modifier = Modifier.fillMaxWidth().height(52.dp),
             style = vtext(TypeScale.BodyLarge, Weight.Black).tnum(),
             shape = shape,

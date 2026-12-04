@@ -158,7 +158,7 @@ private fun QuickScore(item: AssessmentItem, completed: Boolean, onUpdate: ((Ass
     Column(Modifier.padding(start = TextStart - 16.dp, top = 10.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             VText("Score", Modifier.weight(1f), vtext(TypeScale.Caption, Weight.Semibold), c.textSecondary)
-            ScoreField(item.earnedPoints, 0.0, 10000.0, "${item.name} points earned") { v -> onUpdate { it.copy(earnedPoints = v, isCompleted = true) } }
+            ScoreField(item.earnedPoints, 0.0, 10000.0, "${item.name} points earned", blank = !completed) { v -> onUpdate { it.copy(earnedPoints = v, isCompleted = true) } }
             VText("/", style = vtext(TypeScale.Meta13, Weight.Semibold), color = c.textSecondary)
             ScoreField(item.maxPoints, 0.1, 10000.0, "${item.name} maximum points") { v -> onUpdate { it.copy(maxPoints = v) } }
             VText("pts", style = vtext(TypeScale.Meta13, Weight.Semibold), color = c.textSecondary)
