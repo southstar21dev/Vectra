@@ -7,7 +7,7 @@ RUN go mod download
 COPY . ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/pb .
 
-FROM alpine:3.24
+FROM alpine:3.25
 # su-exec lets the entrypoint drop from root to the app user after it has
 # re-owned the data volume.
 RUN apk add --no-cache ca-certificates tzdata wget su-exec \
