@@ -20,7 +20,6 @@ import (
 	"vectra/pb/internal/reauth"
 	"vectra/pb/internal/routes"
 	"vectra/pb/internal/schema"
-	"vectra/pb/internal/syllabus"
 	"vectra/pb/internal/versiongate"
 	_ "vectra/pb/migrations"
 )
@@ -74,8 +73,6 @@ func main() {
 		versiongate.Register(se)
 		deps := routes.NewDeps(reauthGuard)
 		deps.Push = pushService
-		// Syllabus reading with Claude (VECTRA_ANTHROPIC_API_KEY; off without it).
-		deps.Syllabus = syllabus.NewFromEnv(os.Getenv, limits.SyllabusPerUser.New(), limits.SyllabusUpstream.New())
 		routes.Register(se, deps)
 		// The public transit catalog (/catalog/*.json): built from Futár, refreshed daily,
 		// kept under the data dir. The builder stops with the server.

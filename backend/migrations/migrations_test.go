@@ -562,24 +562,22 @@ func TestDevicePushMigration(t *testing.T) {
 	check()
 }
 
-// TestSyllabusRules: the cache of read syllabi is server-only (no API rules)
-// with one row per key, and the down migration removes it.
-func TestSyllabusRules(t *testing.T) {
+// TestSyllabusRulesDropped: 1700000020 removes the syllabus_rules cache that an
+// earlier dev build created, and does nothing where it never existed.
+func TestSyllabusRulesDropped(t *testing.T) {
 	app, err := tests.NewTestApp()
 	require.NoError(t, err)
 	defer app.Cleanup()
 
-	col, err := app.FindCollectionByNameOrId("syllabus_rules")
-	require.NoError(t, err)
-	for _, rule := range []*string{col.ListRule, col.ViewRule, col.CreateRule, col.UpdateRule, col.DeleteRule} {
-		require.Nil(t, rule, "only the server reads and writes syllabus_rules")
-	}
-	require.Nil(t, col.Fields.GetByName("user"), "no personal data in the cache")
-	require.Contains(t, col.GetIndex("idx_syllabus_rules_key"), "UNIQUE")
-
-	mig := findMigration(t, "1700000019_syllabus_rules.go")
-	require.NoError(t, mig.Down(app))
+	mig := findMigration(t, "1700000020_drop_syllabus_rules.go")
 	_, err = app.FindCollectionByNameOrId("syllabus_rules")
-	require.Error(t, err)
+	require.Error(t, err, "no fresh database has it")
+	require.NoError(t, mig.Up(app), "nothing to drop is fine")
+
+	col := core.NewBaseCollection("syllabus_rules")
+	col.Fields.Add(&core.TextField{Name: "key", Required: true, Max: 64})
+	require.NoError(t, app.Save(col))
 	require.NoError(t, mig.Up(app))
+	_, err = app.FindCollectionByNameOrId("syllabus_rules")
+	require.Error(t, err, "the leftover collection is gone")
 }

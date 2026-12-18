@@ -40,15 +40,6 @@ func TestRouteBindings(t *testing.T) {
 			BeforeTestFunc:  register,
 		},
 		{
-			Name:            "syllabus requires auth",
-			Method:          http.MethodPost,
-			URL:             "/api/vectra/syllabus",
-			Body:            strings.NewReader(`{"text":"Midterm 30%"}`),
-			ExpectedStatus:  http.StatusUnauthorized,
-			ExpectedContent: []string{`"status":401`},
-			BeforeTestFunc:  register,
-		},
-		{
 			Name:            "account delete requires auth",
 			Method:          http.MethodPost,
 			URL:             "/api/vectra/account/delete",
@@ -190,7 +181,6 @@ func TestSuperuserBindings(t *testing.T) {
 		{"account email", http.MethodPost, "/api/vectra/account/email", http.StatusForbidden},
 		{"neptun replace", http.MethodPost, "/api/vectra/neptun/replace", http.StatusForbidden},
 		{"passkeys list", http.MethodGet, "/api/vectra/passkeys", http.StatusForbidden},
-		{"syllabus", http.MethodPost, "/api/vectra/syllabus", http.StatusForbidden},
 	} {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {

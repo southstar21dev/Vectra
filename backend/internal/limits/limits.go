@@ -63,11 +63,4 @@ var (
 	// (600 a minute; FUTAR_UPSTREAM_PER_MINUTE overrides it).
 	FutarPerIP    = Limit{Max: 300, Window: time.Minute}
 	FutarUpstream = Limit{Max: 600, Window: time.Minute}
-
-	// SyllabusPerUser caps syllabi a user has read by the model per day;
-	// SyllabusUpstream is the process-wide ceiling on model calls, whoever
-	// asks. Answers from the cache count against neither.
-	// Keys: user id, "all".
-	SyllabusPerUser  = Limit{Max: 15, Window: 24 * time.Hour}
-	SyllabusUpstream = Limit{Max: 400, Window: 24 * time.Hour}
 )

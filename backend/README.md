@@ -40,8 +40,6 @@ needs it answers 500 and `/api/health` stays green.
 | `VECTRA_APNS_TEAM_ID` | no | APNs | unset (default `3HNYQ2F575`) | unset |
 | `VECTRA_APNS_TOPICS` | no | `/api/vectra/devices/{id}/push` | unset (default `dev.southstar21.vectra*`: comma-separated bundle ids, a `*` suffix matches a prefix) | unset |
 | `VECTRA_FCM_SERVICE_ACCOUNT` | no | new-sign-in pushes to Android | the Firebase service account JSON, its contents or a file path; FCM is off without it | same project's account |
-| `VECTRA_ANTHROPIC_API_KEY` | no | `/api/vectra/syllabus` | a Claude API key from the Anthropic Console, made for Vectra, with a monthly spend limit on it; syllabus reading answers 503 without it | a separate key |
-| `VECTRA_SYLLABUS_MODEL` | no | `/api/vectra/syllabus` | unset (default `claude-haiku-5-5`) | unset |
 | `VECTRA_STRICT_CONFIG` | no | boot check above | `1` once the list is verified | unset |
 
 `docker-compose.yml` sets every variable to a dev placeholder for a local instance; the push
@@ -70,26 +68,6 @@ hand the end-to-end sealed links over by QR. Migration 1700000018 adds the field
   `SENDER_ID_MISMATCH` or an `INVALID_ARGUMENT` about the token clear that row's token. Other failures
   are only logged (never with the token).
 - **Startup:** the log says `push: APNs on|off, FCM on|off`, with the reason a transport is off.
-
-## Syllabus reading (`internal/syllabus`)
-
-The Course Hub can fill a course's grading rules from its syllabus: the app downloads the syllabus
-files from the student's Moodle (the lecture's and the seminar's, PDF or Word) and sends them to
-`POST /api/vectra/syllabus` as `{"documents": [{"name", "pdf" | "docx": "<base64>" | "text"}],
-"course": "<name>"}` (a single `{"pdf": ...}` or `{"text": ...}` still works). Word files are turned
-into text here (`docx.go`); up to four files are read together in one model call. The server asks Claude for the graded parts and their shares, the
-grade cutoffs and the absence limit (structured output, `syllabus.Rules`; numbers as the syllabus gives them, points as points and percentages as percentages, never converted), cleans the answer and
-returns `{"rules", "cached"}`. The student checks and corrects the rules in the app before they are
-saved; nothing is applied from the server's answer alone.
-
-- **Cache:** answers are kept in `syllabus_rules` (migration 1700000019, superuser-only, no user
-  field) under the SHA-256 of the prompt version, model, course name and files, so a course's
-  syllabus is read once for all its students. The document itself is not stored.
-- **Limits:** `SyllabusPerUser` (15 a day per user) and `SyllabusUpstream` (400 a day overall) count
-  model calls only; cache hits are free. Two requests for the same document share one call.
-- **Answers:** 503 without `VECTRA_ANTHROPIC_API_KEY`, 400 for a bad body (a file over 8 MiB or
-  16 MiB together, more than four files, not a PDF or .docx, text over 200 000 characters), 429 over the limits, 422 when the model could not read it,
-  502 when the API could not be reached.
 
 ## Transit catalog (`/catalog/*.json`)
 
@@ -202,7 +180,6 @@ parameter, so tests build their own). State is in memory, so it resets on every 
 | `NeptunReplace` | `/neptun/replace` | user |
 | `PasskeyLoginStart` | public passkey login start | IP |
 | `FutarPerIP` / `FutarUpstream` | Futár proxy per IP / calls to the Futár API overall | IP, process |
-| `SyllabusPerUser` / `SyllabusUpstream` | syllabi read by Claude per user / overall per day (cache hits are free) | user, process |
 
 **PocketBase's own limiter** (dashboard, Settings > Application > Rate limiting). Migrations 9 and 12
 seed it once and never overwrite an operator's edit, so the dashboard is the source of truth. Expected
