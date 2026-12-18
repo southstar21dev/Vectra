@@ -30,8 +30,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.contentDescription
-import dev.southstar21.vectra.core.designsystem.theme.tappable
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -54,9 +52,6 @@ import dev.southstar21.vectra.core.designsystem.theme.vtext
 import dev.southstar21.vectra.core.util.roundHalfUpToInt
 import kotlin.math.round
 import dev.southstar21.vectra.core.designsystem.theme.Radius
-import dev.southstar21.vectra.core.designsystem.components.VButton
-import dev.southstar21.vectra.core.designsystem.components.ButtonSize
-import dev.southstar21.vectra.core.designsystem.components.ButtonVariant
 import androidx.compose.runtime.setValue
 
 /**
@@ -199,38 +194,23 @@ internal fun PointsTab(
     var showSheet by remember { mutableStateOf(false) }
     /** Kept through the close animation so the sheet title does not flip. */
     var editing by remember { mutableStateOf<AssessmentItem?>(null) }
-    /** A new item's part, when it was opened from Graded parts. */
-    var preset by remember { mutableStateOf<GradeComponent?>(null) }
     val assessments = tracker.points.assessments
     val scale = tracker.points.gradingScale
     val totalPoints = tracker.points.totalPoints.takeIf { it > 0 } ?: DefaultCourseTotalPoints
-    val components = tracker.points.components
-    // Graded by the syllabus's parts: each part's share counts, items pool within it.
-    val byParts = components.any { it.weightPercent != null }
-    // A points course from the syllabus has parts too, worth points instead of shares.
-    val showParts = byParts || components.any { it.maxPoints != null }
-    val weighted = tracker.points.useWeightedCategories || byParts
-    val summary = calculatePointsSummary(assessments, weighted, scale, totalPoints, tracker.points.components)
-    // Mock exams and items the student left out don't count anywhere; unanswered practice is asked about.
-    val counted = assessments.filter { it.countsToward(components) }
-    val unanswered = assessments.filter { it.needsCountAnswer(components) }
+    val weighted = tracker.points.useWeightedCategories
+    val summary = calculatePointsSummary(assessments, weighted, scale, totalPoints)
     // Weighted courses grade from the weighted sum, so the bar reads from it too.
     val coursePct = if (weighted) summary.overallPercentage else summary.totalEarned / totalPoints * 100
     val fill = coursePct.coerceIn(0.0, 100.0)
-    val unweightedCount = when {
-        byParts -> counted.count { componentFor(it, components) == null && it.weightPercent == null }
-        weighted -> counted.count { it.weightPercent == null }
-        else -> 0
-    }
+    val unweightedCount = if (weighted) assessments.count { it.weightPercent == null } else 0
     // What isn't graded yet; points already lost on graded work are not "still open".
     val toCome = if (weighted) 100 - summary.gradedShare else maxOf(0.0, totalPoints - summary.scoredMax)
     // Logged but without a score: never "All graded" while one is left, even when the points add up.
-    val ungraded = counted.count { !it.isScored }
-    // Weighted with no share known for anything (Moodle's items, before the syllabus gives weights):
-    // "0% of the grade secured" next to a grade would only contradict it, so that line waits.
-    val sharesUnknown = weighted && !byParts && counted.isNotEmpty() && counted.none { it.weightPercent != null }
-    // The syllabus's parts count too: a new item's share adds to theirs.
-    val weightTotal = weightTotal(assessments, components, editing?.id)
+    val ungraded = assessments.count { !it.isScored }
+    // Weighted with no share known for anything yet: "0% of the grade secured" next to a grade
+    // would only contradict it, so that line waits.
+    val sharesUnknown = weighted && assessments.isNotEmpty() && assessments.none { it.weightPercent != null }
+    val weightTotal = assessments.filter { it.id != editing?.id }.sumOf { it.weightPercent ?: 0.0 }
     val hasGrades = assessments.isNotEmpty()
     // The grade for how the graded work went; the bar below shows how much of the course is secured.
     val grade = summary.trackGrade
@@ -257,7 +237,6 @@ internal fun PointsTab(
                         c.textSecondary,
                     )
                 }
-                gradeCapNote(summary)?.let { VText(it, Modifier.padding(top = 2.dp), vtext(TypeScale.Caption), c.textSecondary) }
             } else {
                 VText("No grade yet", style = vtext(TypeScale.Title, Weight.Black, Tracking.Tight), color = c.textPrimary)
             }
@@ -336,8 +315,6 @@ internal fun PointsTab(
             if (unweightedCount > 0) {
                 VText(
                     when {
-                        byParts && unweightedCount == 1 -> "1 assessment fits no part of the syllabus, so it doesn't count toward the grade. Name it like its part (for example \"Quiz 3\") or give it a weight."
-                        byParts -> "$unweightedCount assessments fit no part of the syllabus, so they don't count toward the grade. Name them like their part (for example \"Quiz 3\") or give them a weight."
                         unweightedCount == 1 -> "1 assessment has no weight, so it doesn't count toward the grade. Add its weight from the syllabus."
                         else -> "$unweightedCount assessments have no weight, so they don't count toward the grade. Add their weights from the syllabus."
                     },
@@ -374,18 +351,6 @@ internal fun PointsTab(
             }
         }
 
-        summary.replacements?.takeIf { !summary.hasFailedMustPass && it.needed.isNotEmpty() }?.let { RetakeNeeded(it, componentScores(counted, components)) }
-
-        for (item in unanswered) {
-            key("counts-${item.id}") {
-                DoesItCount(item, onAnswer = { answer -> onUpdateAssessment(item.id) { it.copy(counts = answer) } })
-            }
-        }
-
-        if (showParts) {
-            SyllabusParts(componentScores(counted, components), summary.replacements) { part -> editing = null; preset = part; showSheet = true }
-        }
-
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // A section title with the count set right after the word, on its baseline.
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -395,7 +360,7 @@ internal fun PointsTab(
                         VText(assessments.size.toString(), Modifier.padding(start = 8.dp, bottom = 2.dp), vtext(TypeScale.Body, Weight.Semibold).tnum(), c.textMuted)
                     }
                 }
-                AddPill { editing = null; preset = null; showSheet = true }
+                AddPill { editing = null; showSheet = true }
             }
             if (!hasGrades) {
                 Column(Modifier.fillMaxWidth().plannerCard(shape).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -419,8 +384,6 @@ internal fun PointsTab(
                                 weighted = weighted,
                                 onUpdate = { transform -> onUpdateAssessment(item.id, transform) },
                                 onEdit = { editing = item; showSheet = true },
-                                component = if (showParts) componentFor(item, components)?.name else null,
-                                counted = item.countsToward(components),
                                 first = i == 0,
                             )
                         }
@@ -440,135 +403,8 @@ internal fun PointsTab(
         onDelete = if (current != null) { { removeAssessment(current); showSheet = false } } else null,
         useWeightedCategories = weighted,
         courseName = tracker.courseName,
-        assessments = assessments,
         existingWeightTotal = weightTotal,
         online = online,
         toast = toast,
-        components = components,
-        preset = preset,
     )
-}
-
-/**
- * The syllabus's graded parts: each one's share of the grade and how it went so far. Rows on the
- * card's surface with hairlines between them.
- */
-@Composable
-private fun SyllabusParts(scores: List<ComponentScore>, replacements: ReplacementOutcome?, onLog: (GradeComponent) -> Unit) {
-    val c = Vectra.colors
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        VText("Graded parts", style = vtext(TypeScale.BodyLarge, Weight.Extrabold, Tracking.Tight), color = c.textPrimary)
-        Column(Modifier.fillMaxWidth().plannerCard(Radius.Card).clip(Radius.Card)) {
-            scores.forEachIndexed { i, s ->
-                val graded = s.items.count { it.isScored }
-                val earned = s.items.filter { it.isScored }.sumOf { it.earnedPoints }
-                val partPoints = s.component.maxPoints
-                val retake = replacements?.statusOf(s.component.id)
-                val replacedBy = replacements?.replacedBy?.get(s.component.id)
-                val waitingOn = replacements?.waitingOn?.get(s.component.id)
-                val status = when {
-                    retake != null -> replacementStatusText(retake, s.rate)
-                    replacedBy != null -> "Replaced by ${replacedBy.name}"
-                    waitingOn != null -> "Below the minimum, ${joinNames(waitingOn.map { it.name }, "or")} counts instead"
-                    s.rate == null && s.items.isEmpty() -> "Nothing logged yet, tap to add a score"
-                    s.rate == null -> "Not graded yet"
-                    s.component.weightPercent == null && partPoints != null -> "${formatNumber(earned)} of ${formatNumber(partPoints)} points so far"
-                    else -> "${roundHalfUpToInt(s.rate)}% so far, $graded graded"
-                }
-                val statusColor = when {
-                    retake?.state == ReplacementState.Needed || waitingOn != null -> c.tints.amber.text
-                    replacedBy != null || retake?.state == ReplacementState.NotCounted -> c.textMuted
-                    s.failed -> c.tints.red.text
-                    else -> c.textSecondary
-                }
-                // A retake takes the share of what it replaces, never one of its own.
-                val share = if (retake != null) null else s.component.weightPercent?.let { "${formatNumber(it)}%" } ?: s.component.maxPoints?.let { "${formatNumber(it)} pts" } ?: "-"
-                Row(
-                    Modifier.fillMaxWidth()
-                        .then(if (i > 0) Modifier.topRule(c.borderSubtle) else Modifier)
-                        // Log a score in this part by hand: one the teacher grades but never posts.
-                        .tappable(role = Role.Button) { onLog(s.component) }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        VText(s.component.name, style = vtext(TypeScale.Body, Weight.Bold), color = c.textPrimary)
-                        VText(status, Modifier.padding(top = 2.dp), vtext(TypeScale.Caption).tnum(), statusColor)
-                    }
-                    if (share != null) {
-                        VText(share, style = vtext(TypeScale.Body, Weight.Extrabold).tnum(), color = if (replacedBy != null) c.textMuted else c.textPrimary)
-                    } else {
-                        VIcon(RemixIcons.ArrowLeftRightLine, size = 18.dp, tint = c.textMuted)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * A must-pass part was failed, but a retake (or comprehensive exam) can still save the course: what
- * to take and what it counts instead of. The grade waits on it rather than reading as a fail.
- */
-@Composable
-private fun RetakeNeeded(outcome: ReplacementOutcome, scores: List<ComponentScore>) {
-    val c = Vectra.colors
-    val shape = Radius.Card
-    val needed = outcome.needed
-    val failed = outcome.waitingOn.keys.mapNotNull { id -> scores.firstOrNull { it.component.id == id } }
-    Row(
-        Modifier.fillMaxWidth().background(c.tints.amber.bg, shape).border(1.dp, c.tints.amber.border, shape).padding(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        VIcon(RemixIcons.RepeatLine, Modifier.padding(top = 2.dp), size = 20.dp, tint = c.tints.amber.text)
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            VText("${joinNames(needed.map { it.component.name }, "or")} needed", style = vtext(TypeScale.Caption, Weight.Bold), color = c.tints.amber.text)
-            VText(
-                buildAnnotatedString {
-                    append("Below the minimum on ")
-                    failed.forEachIndexed { i, s ->
-                        withStyle(SpanStyle(fontWeight = Weight.Semibold, color = c.tints.amber.text)) {
-                            append(if (i > 0) ", " else "")
-                            append(s.component.name)
-                            val min = s.component.minPassPercent ?: 50.0
-                            s.rate?.let { append(" (${cutoffSafePercent(it, listOf(min))}%, needs ${formatNumber(min)}%)") }
-                        }
-                    }
-                    append(". ")
-                    append(
-                        needed.joinToString(" ") { n ->
-                            "${n.component.name} counts instead of ${joinNames(n.instead.map { it.name })}${replacementCapText(n.component.maxGrade, n.component.maxPercent)}."
-                        },
-                    )
-                    append(" Until then, the grade leaves it out.")
-                },
-                style = vtext(TypeScale.Caption, lineHeight = 19.5.sp),
-                color = c.textSecondary,
-            )
-        }
-    }
-}
-
-/**
- * A mock or practice exam nobody has said counts: asked once, left out of the grade until then.
- * The answer can be changed later on the item's own sheet.
- */
-@Composable
-private fun DoesItCount(item: AssessmentItem, onAnswer: (Boolean) -> Unit) {
-    val c = Vectra.colors
-    Column(Modifier.fillMaxWidth().plannerCard(Radius.Card).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            VText("Does ${item.name} count toward your grade?", style = vtext(TypeScale.Body, Weight.Bold), color = c.textPrimary)
-            VText(
-                "Mock and practice exams usually don't, so it's left out until you say. Your syllabus will tell.",
-                style = vtext(TypeScale.Caption, lineHeight = 19.5.sp),
-                color = c.textSecondary,
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            VButton("Practice only", { onAnswer(false) }, Modifier.weight(1f), ButtonVariant.Outline, ButtonSize.Default)
-            VButton("It counts", { onAnswer(true) }, Modifier.weight(1f), ButtonVariant.Primary, ButtonSize.Default)
-        }
-    }
 }

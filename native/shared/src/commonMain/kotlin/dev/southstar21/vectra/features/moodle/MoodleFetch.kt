@@ -160,10 +160,7 @@ internal class MoodleFetcher(private val api: MoodleApi, private val clockMs: ()
         }.awaitAll().flatten().sortedByDescending { it.postedAt }
     }
 
-    /**
-     * A course's sections: their files and links, and the text written on the page (section
-     * descriptions, text blocks), which some teachers use for the syllabus. Empty sections are left out.
-     */
+    /** A course's sections with their files and links. Empty sections are left out. */
     suspend fun materials(link: MoodleLink, courseId: Long): List<MoodleSection> =
         (api.call(link.site, link.token, "core_course_get_contents", mapOf("courseid" to courseId.toString())) as JsonArray)
             .mapNotNull { it as? JsonObject }
@@ -188,15 +185,9 @@ internal class MoodleFetcher(private val api: MoodleApi, private val clockMs: ()
                                 mimeType = file?.str("mimetype").orEmpty(),
                             )
                         },
-                    texts = listOfNotNull(
-                        s.str("summary")?.let { MoodleText(name, pageText(it)) },
-                    ) + modules.filter { it.str("modname") == "label" }.mapNotNull { m ->
-                        m.str("description")?.let { MoodleText(stripTags(m.str("name").orEmpty()).take(TextTitleChars).ifBlank { name }, pageText(it)) }
-                    }.filter { it.text.isNotBlank() },
                 )
             }
-            .map { it.copy(texts = it.texts.filter { t -> t.text.isNotBlank() }) }
-            .filter { it.items.isNotEmpty() || it.texts.isNotEmpty() }
+            .filter { it.items.isNotEmpty() }
 
     private companion object {
         const val DAY_S = 24 * 60 * 60L
@@ -205,6 +196,5 @@ internal class MoodleFetcher(private val api: MoodleApi, private val clockMs: ()
         const val PAST_COURSE_GRACE_MS = 30L * 24 * 60 * 60 * 1000
         val DueTypes = setOf("due", "close", "expectcompletionon", "gradingdue")
         val HiddenModules = setOf("label", "qbank")
-        const val TextTitleChars = 80
     }
 }

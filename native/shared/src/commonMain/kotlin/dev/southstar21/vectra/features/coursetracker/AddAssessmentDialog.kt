@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -22,8 +21,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -58,10 +55,8 @@ import kotlinx.datetime.LocalDate
 
 /**
  * Log a result, or change one: what it was, what you got and when, in a floating sheet as tall as
- * its content. Adding, the syllabus's parts still to log are listed ([logSuggestions]), so most
- * results are a tap and a score; "Something else" (or a course with no syllabus) types a name. An
- * empty score means not graded yet. The rules (must-pass, whether it counts, its part) come from
- * the syllabus and stay as they were on an item being edited. No grade is shown for one result.
+ * its content. An empty score means not graded yet. Must-pass rules stay as they were on an item
+ * being edited. No grade is shown for one result.
  */
 @Composable
 internal fun AddAssessmentDialog(
@@ -73,41 +68,27 @@ internal fun AddAssessmentDialog(
     onDelete: (() -> Unit)?,
     useWeightedCategories: Boolean,
     courseName: String?,
-    /** What is logged so far, to tell which parts are still to log. */
-    assessments: List<AssessmentItem>,
     existingWeightTotal: Double,
     online: Boolean,
     toast: UndoToastState,
-    components: List<GradeComponent> = emptyList(),
-    /** For a new item: the part tapped in Graded parts, picked from the start. */
-    preset: GradeComponent? = null,
 ) {
     val generation = rememberOpenGeneration(open)
     VSheet(open, onDismiss, title = item?.name ?: "Log a result", onExited = onExited, floating = true, size = SheetSize.Fit) {
         key(generation, item?.id) {
             val today = remember { nowInBudapest().date }
-            // Adding: the parts still to log, and the one tapped in Graded parts even when it looks done.
-            val options = remember(assessments, components, preset) {
-                if (item != null) return@remember emptyList()
-                val left = logSuggestions(assessments, components)
-                if (preset == null || left.any { it.part.id == preset.id }) left else listOf(LogSuggestion(preset.name, preset, preset.maxPoints)) + left
-            }
-            val draft = remember { AssessmentDraft(item, options, preset, today) }
-            AssessmentForm(draft, onDismiss, onSave, onDelete, useWeightedCategories, courseName, existingWeightTotal, online, toast, components)
+            val draft = remember { AssessmentDraft(item, today) }
+            AssessmentForm(draft, onDismiss, onSave, onDelete, useWeightedCategories, courseName, existingWeightTotal, online, toast)
         }
     }
 }
 
 /** What the sheet holds while it is open, before Save. */
 @Stable
-private class AssessmentDraft(val item: AssessmentItem?, val options: List<LogSuggestion>, preset: GradeComponent?, val today: LocalDate) {
+private class AssessmentDraft(val item: AssessmentItem?, val today: LocalDate) {
     val editing get() = item != null
-    var picked by mutableStateOf(preset?.let { p -> options.firstOrNull { it.part.id == p.id } })
-    /** A name typed by hand: always when editing or when there is nothing to pick from. */
-    var typing by mutableStateOf(editing || options.isEmpty())
     var name by mutableStateOf(item?.name.orEmpty())
     var earned by mutableStateOf(if (item?.isScored == true) formatNumber(item.earnedPoints) else "")
-    var maxPoints by mutableStateOf((item?.maxPoints ?: picked?.maxPoints)?.let(::formatNumber).orEmpty())
+    var maxPoints by mutableStateOf(item?.maxPoints?.let(::formatNumber).orEmpty())
     var weight by mutableStateOf(item?.weightPercent?.let(::formatNumber).orEmpty())
     var date by mutableStateOf(item?.date ?: if (editing) "" else today.ymd())
     var nameError by mutableStateOf<String?>(null)
@@ -115,28 +96,13 @@ private class AssessmentDraft(val item: AssessmentItem?, val options: List<LogSu
     /** A minus was typed in the points: scores are never below 0, so it was left out. */
     var minusDropped by mutableStateOf(false)
 
-    val finalName get() = (if (typing) name else picked?.name.orEmpty()).trim()
-    /** The part chosen from the list, or the edited item's own; a typed name goes where its name fits. */
-    val probe get() = AssessmentItem("probe", finalName, 0.0, 0.0, part = if (typing) item?.part else picked?.part?.name)
     val earnedValue get() = parseFiniteNumber(earned)
     val maxValue get() = parseFiniteNumber(maxPoints)?.takeIf { it > 0 }
 
-    fun pick(s: LogSuggestion) {
-        val previousMax = picked?.maxPoints
-        picked = s
-        typing = false
-        nameError = null
-        // Out of what this one is likely worth, unless a maximum was typed by hand.
-        if (maxPoints.isBlank() || parseFiniteNumber(maxPoints) == previousMax) {
-            maxPoints = s.maxPoints?.let(::formatNumber).orEmpty()
-            maxError = null
-        }
-    }
-
     /** The item to save, or null after flagging what is missing. */
-    fun build(components: List<GradeComponent>, showWeight: Boolean): AssessmentItem? {
-        val n = finalName
-        if (n.isEmpty()) nameError = if (typing) "Give it a name, like “Quiz 4” or “Midterm”." else "Pick one, or choose Something else."
+    fun build(showWeight: Boolean): AssessmentItem? {
+        val n = name.trim()
+        if (n.isEmpty()) nameError = "Give it a name, like “Quiz 4” or “Midterm”."
         val max = maxValue
         if (max == null) maxError = if (parseFiniteNumber(maxPoints) == null) "How many points was it out of?" else "It has to be out of more than 0 points."
         if (n.isEmpty() || max == null) return null
@@ -148,8 +114,6 @@ private class AssessmentDraft(val item: AssessmentItem?, val options: List<LogSu
             isCompleted = score != null,
             date = date.nonEmpty(),
             weightPercent = if (showWeight) parseFiniteNumber(weight)?.let { clampNumber(it, 0.0, 100.0) } else item?.weightPercent,
-            // Only a part the syllabus still has; a renamed or dropped one falls back to the name.
-            part = chosenPart(probe, components)?.name,
         )
     }
 }
@@ -165,16 +129,9 @@ private fun ColumnScope.AssessmentForm(
     existingWeightTotal: Double,
     online: Boolean,
     toaster: UndoToastState,
-    components: List<GradeComponent>,
 ) {
-    val probe = draft.probe
-    // A part's share is the syllabus's: only an item outside one needs a weight of its own. Nothing
-    // chosen yet is no item at all.
-    val chosen = draft.typing || draft.picked != null
-    val showWeight = useWeightedCategories && chosen && (chosenPart(probe, components) ?: componentFor(probe, components))?.weightPercent == null
-
     fun submit() {
-        val next = draft.build(components, showWeight) ?: return
+        val next = draft.build(useWeightedCategories) ?: return
         onSave(next)
         val result = if (next.isScored) "${formatScore(next.earnedPoints)} / ${formatScore(next.maxPoints)} pts" else "not graded yet"
         toaster.success(
@@ -190,7 +147,7 @@ private fun ColumnScope.AssessmentForm(
         NameSection(draft)
         Spacer(Modifier.height(18.dp))
         ScoreSection(draft)
-        if (showWeight) {
+        if (useWeightedCategories) {
             Spacer(Modifier.height(18.dp))
             WeightSection(draft, existingWeightTotal)
         }
@@ -220,37 +177,19 @@ private fun SheetTitle(title: String, courseName: String?, onDelete: (() -> Unit
     }
 }
 
-/** "What was it?": the parts still to log and Something else, or a name typed in. */
+/** "What was it?": the result's name. */
 @Composable
 private fun NameSection(draft: AssessmentDraft) {
     val c = Vectra.colors
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(draft.typing) {
-        // Chose Something else: straight to typing the name.
-        if (draft.typing && !draft.editing && draft.options.isNotEmpty()) focus.requestFocus()
-    }
     FlowLabel("What was it?")
-    if (draft.options.isNotEmpty()) {
-        draft.options.forEachIndexed { i, s ->
-            if (i > 0) ChoiceHairline()
-            ChoiceRow(s.name, suggestionDetail(s), selected = !draft.typing && draft.picked == s) { draft.pick(s) }
-        }
-        ChoiceHairline()
-        ChoiceRow("Something else", null, selected = draft.typing) {
-            draft.typing = true
-            draft.nameError = null
-        }
-    }
-    if (draft.typing) {
-        VInput(
-            draft.name,
-            { draft.name = it; draft.nameError = null },
-            Modifier.padding(horizontal = FlowGutter).padding(top = if (draft.options.isEmpty()) 6.dp else 0.dp, bottom = 4.dp).focusRequester(focus),
-            placeholder = "Quiz 4, Midterm, Essay",
-            height = SheetInputHeight,
-            textSize = TypeScale.BodyLarge,
-        )
-    }
+    VInput(
+        draft.name,
+        { draft.name = it; draft.nameError = null },
+        Modifier.padding(horizontal = FlowGutter).padding(top = 6.dp, bottom = 4.dp),
+        placeholder = "Quiz 4, Midterm, Essay",
+        height = SheetInputHeight,
+        textSize = TypeScale.BodyLarge,
+    )
     draft.nameError?.let { SheetNote(it, c.tints.red.text) }
 }
 
@@ -280,7 +219,7 @@ private fun ScoreSection(draft: AssessmentDraft) {
     }
 }
 
-/** A weighted course's item outside any syllabus part: its own share of the grade. */
+/** A weighted course's item: its share of the grade. */
 @Composable
 private fun WeightSection(draft: AssessmentDraft, existingWeightTotal: Double) {
     val c = Vectra.colors

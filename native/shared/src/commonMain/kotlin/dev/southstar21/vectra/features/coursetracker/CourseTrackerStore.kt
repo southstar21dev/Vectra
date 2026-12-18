@@ -147,10 +147,7 @@ private fun absorb(newer: CourseTracker, older: CourseTracker): CourseTracker {
             sessions = sessions,
             removedSessionKeys = removed.toList(),
         ),
-        points = rules.points.copy(
-            assessments = newer.points.assessments + older.points.assessments.filter { it.id !in assessmentIds },
-            dismissedMoodleItems = (newer.points.dismissedMoodleItems + older.points.dismissedMoodleItems).distinct(),
-        ),
+        points = rules.points.copy(assessments = newer.points.assessments + older.points.assessments.filter { it.id !in assessmentIds }),
     )
 }
 
@@ -272,7 +269,7 @@ internal fun applySetAttendanceStatus(
  * no tracker is left alone. Machine-made changes pass `bumpUpdatedAt = false` so they never beat
  * another device's real edits.
  */
-internal fun CourseTrackerData.withTracker(
+private fun CourseTrackerData.withTracker(
     identity: CourseIdentity,
     now: String,
     create: Boolean = true,
@@ -336,21 +333,7 @@ internal fun applyAssessments(
     identity: CourseIdentity,
     now: String = nowIso(),
     mutate: (List<AssessmentItem>) -> List<AssessmentItem>,
-): CourseTrackerData = data.withTracker(identity, now) { it.copy(points = it.points.copy(assessments = mutate(it.points.assessments)).withSplitParts()) }
-
-/** Deletes an assessment; a Moodle one is remembered, so the Moodle sync doesn't add it back. */
-internal fun applyRemoveAssessment(data: CourseTrackerData, identity: CourseIdentity, itemId: String, now: String = nowIso()) =
-    data.withTracker(identity, now, create = false) { t ->
-        val removed = t.points.assessments.firstOrNull { it.id == itemId }
-        val dismissed = removed?.moodleItemId?.let { (t.points.dismissedMoodleItems + it).distinct() } ?: t.points.dismissedMoodleItems
-        t.copy(points = t.points.copy(assessments = t.points.assessments.filter { it.id != itemId }, dismissedMoodleItems = dismissed).withSplitParts())
-    }
-
-/** Adds an assessment; adding a Moodle one back (undo) lets the Moodle sync keep it again. */
-internal fun applyAddAssessment(data: CourseTrackerData, identity: CourseIdentity, item: AssessmentItem, now: String = nowIso()) =
-    data.withTracker(identity, now) { t ->
-        t.copy(points = t.points.copy(assessments = t.points.assessments + item, dismissedMoodleItems = t.points.dismissedMoodleItems - setOfNotNull(item.moodleItemId)).withSplitParts())
-    }
+): CourseTrackerData = data.withTracker(identity, now) { it.copy(points = it.points.copy(assessments = mutate(it.points.assessments))) }
 
 internal fun applyGradingScale(data: CourseTrackerData, identity: CourseIdentity, scale: List<GradingScaleTier>, now: String = nowIso()) =
     data.withTracker(identity, now) { it.copy(settingsConfirmed = true, points = it.points.copy(gradingScale = scale)) }

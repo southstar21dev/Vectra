@@ -3,9 +3,7 @@ package dev.southstar21.vectra.features.moodle
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.utils.io.readAvailable
-import kotlinx.io.Buffer
 import kotlinx.io.buffered
-import kotlinx.io.readByteArray
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import dev.southstar21.vectra.core.network.VectraJson
@@ -163,34 +161,6 @@ internal class MoodleApi(private val http: HttpClient) {
     }
 
     /**
-     * A course file ([url] from the course contents of [site]), with the key the web service file
-     * download needs. Read in chunks, so a file over [maxBytes] is refused without holding it all.
-     */
-    suspend fun download(site: String, url: String, token: String, maxBytes: Long): ByteArray =
-        http.prepareGet(ownFileUrl(site, url)) {
-            noStore()
-            parameter("token", token)
-        }.execute { res ->
-            refusal(res, res.headers[HttpHeaders.ContentLength]?.toLongOrNull(), maxBytes, TooLargeToRead)?.let { throw it }
-            val channel = res.bodyAsChannel()
-            val out = Buffer()
-            val buffer = ByteArray(DownloadChunk)
-            while (true) {
-                val n = channel.readAvailable(buffer, 0, buffer.size)
-                if (n < 0) break
-                if (out.size + n > maxBytes) throw MoodleException("toolarge", TooLargeToRead)
-                out.write(buffer, 0, n)
-            }
-            val bytes = out.readByteArray()
-            // A wrong or expired key answers with a JSON error instead of the file, not always labelled as JSON.
-            val error = if (bytes.firstOrNull() == '{'.code.toByte()) {
-                runCatching { VectraJson.parseToJsonElement(bytes.decodeToString()) as? JsonObject }.getOrNull()?.takeIf { it.str("errorcode") != null }
-            } else null
-            if (error != null) throw MoodleException(error.str("errorcode")!!, error.str("message") ?: "Moodle returned an error.")
-            bytes
-        }
-
-    /**
      * Streams a course file of [site] into [target] with the key, reporting bytes so far and the
      * size (when Moodle sends it). Written beside it first and moved into place when complete, so
      * a broken download is never taken for the file. Refuses anything over [maxBytes].
@@ -201,7 +171,7 @@ internal class MoodleApi(private val http: HttpClient) {
             parameter("token", token)
         }.execute { res ->
             val length = res.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-            refusal(res, length, maxBytes, TooLargeToOpen)?.let { throw it }
+            refusal(res, length, maxBytes)?.let { throw it }
             val partial = Path(target.parent!!, target.name + ".part")
             val channel = res.bodyAsChannel()
             val buffer = ByteArray(DownloadChunk)
@@ -225,9 +195,9 @@ internal class MoodleApi(private val http: HttpClient) {
     }
 
     /** Why a file download can't go ahead: an HTTP error, too large, or a JSON error for a refused key. */
-    private suspend fun refusal(res: HttpResponse, length: Long?, maxBytes: Long, tooLarge: String): MoodleException? {
+    private suspend fun refusal(res: HttpResponse, length: Long?, maxBytes: Long): MoodleException? {
         if (!res.status.isSuccess()) return MoodleException("http${res.status.value}", "Moodle didn't hand over the file (${res.status.value}).")
-        if (length != null && length > maxBytes) return MoodleException("toolarge", tooLarge)
+        if (length != null && length > maxBytes) return MoodleException("toolarge", TooLargeToOpen)
         if (res.contentType()?.match(ContentType.Application.Json) != true) return null
         // A wrong or expired key answers with a JSON error instead of the file.
         val error = runCatching { VectraJson.parseToJsonElement(res.bodyAsText()) as? JsonObject }.getOrNull()
@@ -285,26 +255,10 @@ internal fun stripTags(html: String): String = html
     .replace(Regex("\\n\\s*\\n+"), "\n\n")
     .trim()
 
-private const val TooLargeToRead = "The file is too large to read."
 private const val TooLargeToOpen = "The file is too large to open here."
 
 /** How much of a downloaded file is read at a time. */
 private const val DownloadChunk = 64 * 1024
-
-/** Text kept from a course page's HTML, at most this long. */
-internal const val PageTextChars = 60_000
-
-/**
- * The text of a course page's HTML, keeping a table's cells apart (" | ") and its rows, list
- * items and headings on their own lines, so a grading table or list still reads as one.
- */
-internal fun pageText(html: String): String = stripTags(
-    html.replace(Regex("(?i)</t[dh]>"), " | ").replace(Regex("(?i)</tr>|</h[1-6]>|<(?:ul|ol|li|p|div|h[1-6]|table|tr)\\b[^>]*>"), "\n"),
-).replace(Regex("&#(x[0-9a-fA-F]+|[0-9]+);")) { m ->
-    val v = m.groupValues[1]
-    val code = if (v.startsWith("x")) v.drop(1).toIntOrNull(16) else v.toIntOrNull()
-    code?.takeIf { it in 32..0xFFFF }?.toChar()?.toString() ?: " "
-}.lines().joinToString("\n") { it.trim().removeSuffix("|").trim() }.replace(Regex("\n{2,}"), "\n").trim().take(PageTextChars)
 
 internal fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }
 internal fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.toLong()

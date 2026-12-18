@@ -75,13 +75,9 @@ internal data class MoodleMaterial(
     val mimeType: String = "",
 )
 
-/** Text written on the course page itself: a section's description or a text block in it. */
+/** A section of the course page: its files and links ([items]). */
 @Serializable
-internal data class MoodleText(val title: String, val text: String)
-
-/** A section of the course page: its files and links ([items]) and the text on it ([texts]). */
-@Serializable
-internal data class MoodleSection(val name: String, val items: List<MoodleMaterial>, val texts: List<MoodleText> = emptyList())
+internal data class MoodleSection(val name: String, val items: List<MoodleMaterial>)
 
 /** Everything Vectra keeps from Moodle, on this device only. */
 @Serializable

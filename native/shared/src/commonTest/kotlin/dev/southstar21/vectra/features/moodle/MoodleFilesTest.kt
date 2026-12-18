@@ -81,7 +81,7 @@ class MoodleFilesTest {
         val seen = mutableListOf<String>()
         for (url in listOf("https://evil.test/f.pptx", "http://localhost.evil.test/f.pptx", "https://m.test:8443/f.pptx", "https://m.test@evil.test/f.pptx", "https://m.test.evil.test/f.pptx", "f.pptx")) {
             val e = assertFailsWith<MoodleException>(url) {
-                api(body = ByteArray(10), seen = seen).download("https://m.test", url, "key123", 1_000)
+                api(body = ByteArray(10), seen = seen).downloadTo("https://m.test", url, "key123", target, 1_000) { _, _ -> }
             }
             assertEquals("foreignfile", e.code)
         }
@@ -101,15 +101,6 @@ class MoodleFilesTest {
         for (url in listOf("http://localhost@evil.test/f", "http://evil.test/f", "https://m.test:80/f")) {
             assertEquals("foreignfile", assertFailsWith<MoodleException>(url) { MoodleApi.ownFileUrl("http://localhost", url) }.code)
         }
-    }
-
-    @Test fun anInMemoryDownloadStopsAtTheLimit() = runTest {
-        val bytes = Random.nextBytes(3_000)
-        assertContentEquals(bytes, api(body = bytes).download("https://m.test", "https://m.test/f.pdf", "k", 3_000))
-        val e = assertFailsWith<MoodleException> { api(body = ByteArray(3_001)).download("https://m.test", "https://m.test/f.pdf", "k", 3_000) }
-        assertEquals("toolarge", e.code)
-        val error = """{"errorcode":"invalidtoken","message":"Invalid token"}""".encodeToByteArray()
-        assertEquals("invalidtoken", assertFailsWith<MoodleException> { api(body = error).download("https://m.test", "https://m.test/f.pdf", "k", 3_000) }.code)
     }
 
     @Test fun fileNamesKeepTheirExtensionAndAreSafePaths() {

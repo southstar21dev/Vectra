@@ -50,13 +50,6 @@ internal fun courseHubMoodle(graph: AppGraph) = CourseHubMoodle(
     has = { key -> rememberMoodleCourseIds(graph, key).isNotEmpty() },
     tab = { key -> MoodleHubTab(graph, key) },
     grades = { key -> MoodleGradesBlock(graph, key) },
-    syllabus = { key, name, applied, onApply ->
-        val ids = rememberMoodleCourseIds(graph, key)
-        val snapshot by graph.moodleRepository.snapshot.collectAsStateWithLifecycle()
-        if (ids.isNotEmpty() && MoodleFeature.Materials in snapshot?.features.orEmpty()) {
-            MoodleSyllabusCard(graph, ids, name, applied, onApply)
-        }
-    },
 )
 
 /** MO_07: the course's deadlines, announcements and materials from Moodle. */
@@ -178,8 +171,8 @@ private fun materialDetail(m: MoodleMaterial): String? {
 }
 
 /**
- * MO_08: Moodle's course total under the points. Its graded items are in the points themselves
- * (see [MoodleGradeSync]); category totals and items it could not import are listed here too.
+ * MO_08: the course's grades as Moodle shows them, under the points: every graded item, then the
+ * course total. Read-only, and never copied into the student's own points.
  */
 @Composable
 internal fun MoodleGradesBlock(graph: AppGraph, courseKey: String) {
@@ -189,7 +182,7 @@ internal fun MoodleGradesBlock(graph: AppGraph, courseKey: String) {
     val snap = snapshot ?: return
     if (MoodleFeature.Grades !in snap.features) return
     val grades = remember(snap, ids) {
-        snap.grades.filter { it.courseId in ids && (it.isCourseTotal || it.category || it.raw == null || (it.max ?: 0.0) <= 0) }
+        snap.grades.filter { it.courseId in ids }
     }
     if (grades.isEmpty()) return
     val (totals, items) = grades.partition { it.isCourseTotal }
@@ -221,7 +214,7 @@ internal fun MoodleGradesBlock(graph: AppGraph, courseKey: String) {
                 }
             },
         )
-        VText("Read-only, as Moodle shows it. Your own points above stay yours.", Modifier.padding(start = 4.dp), vtext(TypeScale.Caption), c.textMuted)
+        VText("Read-only, as Moodle shows it. Add the ones that count to your points above yourself.", Modifier.padding(start = 4.dp), vtext(TypeScale.Caption), c.textMuted)
     }
 }
 

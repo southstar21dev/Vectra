@@ -86,8 +86,6 @@ internal class CourseHubMoodle(
     val has: @Composable (courseKey: String) -> Boolean,
     val tab: @Composable (courseKey: String) -> Unit,
     val grades: @Composable (courseKey: String) -> Unit,
-    /** The offer to read the grading rules from the course's syllabus; [applied]: done before. */
-    val syllabus: @Composable (courseKey: String, courseName: String, applied: Boolean, onApply: (SyllabusRules) -> Unit) -> Unit,
 )
 
 internal val LocalCourseHubMoodle = staticCompositionLocalOf<CourseHubMoodle?> { null }
@@ -375,10 +373,6 @@ private fun CourseHub(
                             viewportTop = { viewportTop },
                         )
                         TrackerTab.Grades -> Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                            // Until the syllabus's parts are in, offer to read them.
-                            if (withMoodle && tracker.points.components.isEmpty()) {
-                                moodle.syllabus(courseKey, tracker.courseName, false) { repo.applySyllabus(identity, it) }
-                            }
                             PointsTab(
                                 tracker = tracker,
                                 online = online,
@@ -389,18 +383,13 @@ private fun CourseHub(
                             )
                             if (withMoodle) moodle.grades(courseKey)
                         }
-                        TrackerTab.Rules -> Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                            if (withMoodle) {
-                                moodle.syllabus(courseKey, tracker.courseName, tracker.points.components.isNotEmpty()) { repo.applySyllabus(identity, it) }
-                            }
-                            SettingsTab(
-                                tracker = tracker,
-                                online = online,
-                                onUpdateLimits = { repo.updateLimits(identity, it) },
-                                onUpdateGradingScale = { repo.updateGradingScale(identity, it) },
-                                onConfirmSettings = { repo.confirmTrackerSettings(identity) },
-                            )
-                        }
+                        TrackerTab.Rules -> SettingsTab(
+                            tracker = tracker,
+                            online = online,
+                            onUpdateLimits = { repo.updateLimits(identity, it) },
+                            onUpdateGradingScale = { repo.updateGradingScale(identity, it) },
+                            onConfirmSettings = { repo.confirmTrackerSettings(identity) },
+                        )
                         TrackerTab.Moodle -> moodle?.tab?.invoke(courseKey)
                     }
                 }

@@ -52,7 +52,7 @@ private val TextStart = 64.dp
 
 /**
  * One assessment as a row of the assessments card: the date as plain text in a column on the left,
- * the name and what it counts in, and the score. A single assessment shows its points only, never a
+ * the name and its share of the grade, and the score. A single assessment shows its points only, never a
  * grade or a grade's colour. Tapping the row opens the full sheet; tapping the score (or "Not graded
  * yet") opens a quick score editor under it.
  */
@@ -62,10 +62,6 @@ internal fun AssessmentRow(
     weighted: Boolean,
     onUpdate: ((AssessmentItem) -> AssessmentItem) -> Unit,
     onEdit: () -> Unit,
-    /** The syllabus part it counts in, when the course is graded by parts. */
-    component: String? = null,
-    /** False for a mock exam or anything else left out of the grade. */
-    counted: Boolean = true,
     /** The first row has no hairline above it. */
     first: Boolean = false,
 ) {
@@ -73,15 +69,8 @@ internal fun AssessmentRow(
     var editing by remember { mutableStateOf(false) }
     val completed = item.isScored
     val details = listOfNotNull(
-        when {
-            !counted -> if (isPracticeName(item.name)) "Practice, not counted" else "Not counted"
-            // "Homework" in the Homework part says nothing new.
-            component != null -> component.takeUnless { it.trim().equals(item.name.trim(), ignoreCase = true) }
-            weighted && item.weightPercent != null -> "${formatNumber(item.weightPercent)}% of grade"
-            else -> null
-        },
+        if (weighted && item.weightPercent != null) "${formatNumber(item.weightPercent)}% of grade" else null,
         if (completed) null else "${formatScore(item.maxPoints)} pts",
-        if (item.isFromMoodle) "from Moodle" else null,
     ).joinToString(", ").replaceFirstChar { it.uppercase() }
     val rule = c.borderSubtle
     Column(
@@ -94,13 +83,13 @@ internal fun AssessmentRow(
             .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         Row(Modifier.heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            DateColumn(item.date, muted = !counted)
+            DateColumn(item.date)
             Column(Modifier.weight(1f)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    VText(item.name, Modifier.weight(1f, fill = false), vtext(TypeScale.Body, Weight.Bold), if (counted) c.textPrimary else c.textSecondary)
+                    VText(item.name, Modifier.weight(1f, fill = false), vtext(TypeScale.Body, Weight.Bold), c.textPrimary)
                     if (item.isMustPass == true) StatusLabel("Must-pass", tone = StatusTone.Red)
                 }
-                if (details.isNotEmpty()) VText(details, Modifier.padding(top = 2.dp), vtext(TypeScale.Caption), if (counted) c.textSecondary else c.textMuted)
+                if (details.isNotEmpty()) VText(details, Modifier.padding(top = 2.dp), vtext(TypeScale.Caption), c.textSecondary)
                 if (!item.notes.isNullOrEmpty()) VText(item.notes, Modifier.padding(top = 2.dp), vtext(TypeScale.Caption), c.textMuted, maxLines = 1)
             }
             val scoreModifier = Modifier
@@ -111,7 +100,7 @@ internal fun AssessmentRow(
             if (completed) {
                 VText(
                     buildAnnotatedString {
-                        withStyle(SpanStyle(color = if (counted) c.textPrimary else c.textMuted, fontSize = 17.sp, fontWeight = Weight.Black)) { append(formatScore(item.earnedPoints)) }
+                        withStyle(SpanStyle(color = c.textPrimary, fontSize = 17.sp, fontWeight = Weight.Black)) { append(formatScore(item.earnedPoints)) }
                         withStyle(SpanStyle(color = c.textSecondary, fontSize = 13.sp, fontWeight = Weight.Bold)) { append(" / ${formatScore(item.maxPoints)}") }
                     },
                     scoreModifier.semantics { contentDescription = "${item.name}: ${formatScore(item.earnedPoints)} of ${formatScore(item.maxPoints)} points. Edit score" },
@@ -137,14 +126,14 @@ internal fun AssessmentRow(
 
 /** The date as plain text, day over month ("12", "Sep"); a calendar mark when there is none. */
 @Composable
-private fun DateColumn(date: String?, muted: Boolean) {
+private fun DateColumn(date: String?) {
     val c = Vectra.colors
     val parts = tileParts(date)
     Column(Modifier.width(36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (parts == null) {
             VIcon(RemixIcons.CalendarLine, size = 18.dp, tint = c.textMuted)
         } else {
-            VText(parts.day, style = vtext(17.sp to 20.sp, Weight.Extrabold).tnum(), color = if (muted) c.textSecondary else c.textPrimary)
+            VText(parts.day, style = vtext(17.sp to 20.sp, Weight.Extrabold).tnum(), color = c.textPrimary)
             VText(parts.month.lowercase().replaceFirstChar { it.uppercase() }, style = vtext(12.sp to 14.sp, Weight.Semibold), color = c.textSecondary)
         }
     }

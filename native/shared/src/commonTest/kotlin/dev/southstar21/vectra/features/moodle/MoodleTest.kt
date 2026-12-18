@@ -144,27 +144,6 @@ class MoodleMatchTest {
         assertNull(ids[dev.southstar21.vectra.features.coursetracker.resolveCourseKey(other)])
     }
 
-    @Test fun gradedItemsGoToTheTrackerWithoutTotalsOrEmptyCourses() {
-        val mkt = scheduleEvent(id = "m", courseName = "Marketing", courseCode = "G07")
-        val law = scheduleEvent(id = "l", courseName = "Legal Studies", courseCode = "G06")
-        val snap = MoodleSnapshot(
-            "https://moodle.test", "Moodle",
-            courses = listOf(MoodleCourse(1, "MKT", "Marketing"), MoodleCourse(2, "LAW", "Legal Studies")),
-            grades = listOf(
-                MoodleGrade(1, 10, "Final Presentation", "18.00", max = 20.0, raw = 18.0, gradedAt = 1_790_000_000),
-                MoodleGrade(1, 11, "Course total", "28.00", max = 50.0, raw = 28.0, isCourseTotal = true),
-                MoodleGrade(1, 12, "Not graded", "-", max = 10.0, raw = null),
-            ),
-        )
-        val byKey = snap.gradesForTrackers(listOf(mkt, law))
-        val key = dev.southstar21.vectra.features.coursetracker.resolveCourseKey(mkt)
-        assertEquals(setOf(key), byKey.keys)
-        val g = byKey.getValue(key).single()
-        assertEquals(10L, g.itemId)
-        assertEquals("2026-09-21", g.date)
-        assertTrue(snap.copy(features = emptySet()).gradesForTrackers(listOf(mkt)).isEmpty())
-    }
-
     @Test fun displayTitlesKeepTheNamesOwnCapitals() {
         assertEquals("Basics of Financial Markets", moodleDisplayTitle("Basics of Financial Markets (ABC0123NABB) Előadás (E01)"))
         assertEquals("Introduction to Legal Studies and Taxation", moodleDisplayTitle("Introduction to Legal Studies and Taxation (XYZ01) Gyakorlat (G05)"))

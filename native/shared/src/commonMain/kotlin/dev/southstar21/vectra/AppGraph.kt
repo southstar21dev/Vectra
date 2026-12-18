@@ -45,7 +45,6 @@ import dev.southstar21.vectra.features.transit.data.FutarSource
 import dev.southstar21.vectra.features.transit.data.RealFutarSource
 import dev.southstar21.vectra.features.transit.demo.DemoFutarSource
 import dev.southstar21.vectra.features.transit.demo.DemoSeeder
-import dev.southstar21.vectra.features.moodle.MoodleGradeSync
 import dev.southstar21.vectra.features.transit.data.TransitRepository
 import dev.southstar21.vectra.features.widgets.WidgetPublisher
 import dev.southstar21.vectra.features.schedule.NeptunSyncListener
@@ -102,7 +101,6 @@ abstract class AppGraph {
     internal abstract val courseTrackerHooks: ScheduleCourseTrackerHooks
     internal abstract val transitRepository: TransitRepository
     internal abstract val demoSeeder: DemoSeeder
-    internal abstract val moodleGradeSync: MoodleGradeSync
     internal abstract val deviceLocation: DeviceLocation
     internal abstract val weatherRepository: WeatherRepository
     abstract val reminders: ReminderScheduler
@@ -349,16 +347,6 @@ abstract class AppGraph {
         val source = if (config.isDebug) DemoFutarSource(live) else live
         return TransitRepository(pb, crypto, kv, auth, connectivity, source, http, config.catalogOrigin, catalogCache, scope)
     }
-
-    /** Moodle grades into the course tracker's points; started from `AppStartup`. */
-    @SingleIn(AppScope::class)
-    @Provides
-    internal fun provideMoodleGradeSync(
-        moodle: MoodleRepository,
-        schedule: ScheduleRepository,
-        courseTracker: CourseTrackerRepository,
-        scope: CoroutineScope,
-    ): MoodleGradeSync = MoodleGradeSync(moodle, schedule, courseTracker, scope)
 
     /** Debug builds seed the demo accounts' trackers; started from `AppStartup`, does nothing in release. */
     @SingleIn(AppScope::class)
