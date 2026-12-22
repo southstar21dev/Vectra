@@ -12,6 +12,7 @@ import (
 	"vectra/pb/internal/authguard"
 	"vectra/pb/internal/catalog"
 	"vectra/pb/internal/config"
+	"vectra/pb/internal/devices"
 	"vectra/pb/internal/e2e"
 	"vectra/pb/internal/limits"
 	"vectra/pb/internal/passkeys"
@@ -45,7 +46,10 @@ func main() {
 	// End-to-end sealed links: only "e2e1:" values in the users link fields,
 	// and the device_pairings relay (expiry, cap, cleanup every minute).
 	e2e.RegisterUserLinkGuard(app)
+	e2e.RegisterVaultKeyGuard(app)
 	e2e.RegisterPairings(app)
+	// A full "Linked devices" list makes room by dropping a long unseen device.
+	devices.RegisterStaleRemoval(app)
 	// "New sign-in on your account" pushes to the user's other devices when a
 	// devices row asks to be linked (APNs and FCM; a transport without its
 	// VECTRA_APNS_* or VECTRA_FCM_SERVICE_ACCOUNT settings is off).

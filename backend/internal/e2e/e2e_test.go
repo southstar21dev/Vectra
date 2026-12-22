@@ -25,6 +25,7 @@ func e2eApp(t *testing.T) *tests.TestApp {
 	schema.RegisterTimestamps(app)
 	schema.RegisterRowQuotas(app)
 	RegisterUserLinkGuard(app)
+	RegisterVaultKeyGuard(app)
 	RegisterPairings(app)
 	return app
 }
@@ -430,4 +431,31 @@ func TestAccountDeletionRemovesDevicesAndPairings(t *testing.T) {
 	require.Error(t, err)
 	_, err = app.FindRecordById("devices", keep.Id)
 	require.NoError(t, err)
+}
+
+// TestOneVaultKeyPerAccount: the second device to make a key is refused, and
+// only starting over (both links cleared with it) replaces one.
+func TestOneVaultKeyPerAccount(t *testing.T) {
+	app := e2eApp(t)
+	user, auth := newUser(t, app, "keys@example.com")
+	url := "/api/collections/users/records/" + user.Id
+	run(t, app, []tests.ApiScenario{
+		{
+			Name: "the first key is taken", Method: http.MethodPatch, URL: url, Headers: auth,
+			Body: body(`{"vault_key_id":"aa"}`), ExpectedStatus: http.StatusOK, ExpectedContent: []string{`"vault_key_id":"aa"`},
+		},
+		{
+			Name: "a second one is not", Method: http.MethodPatch, URL: url, Headers: auth,
+			Body: body(`{"vault_key_id":"bb"}`), ExpectedStatus: http.StatusBadRequest, ExpectedContent: []string{"already has a vault key"},
+		},
+		{
+			Name: "sending the same one again is fine", Method: http.MethodPatch, URL: url, Headers: auth,
+			Body: body(`{"vault_key_id":"aa"}`), ExpectedStatus: http.StatusOK,
+		},
+		{
+			Name: "starting over replaces it", Method: http.MethodPatch, URL: url, Headers: auth,
+			Body:           body(`{"vault_key_id":"cc","neptun_link_e2e":"","moodle_link_e2e":""}`),
+			ExpectedStatus: http.StatusOK, ExpectedContent: []string{`"vault_key_id":"cc"`},
+		},
+	})
 }

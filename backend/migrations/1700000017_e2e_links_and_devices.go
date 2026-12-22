@@ -15,7 +15,9 @@ import (
 //     the per-account vault key that sealed them. The server never sees the
 //     vault key; internal/e2e refuses any non-empty link value without the
 //     "e2e1:" prefix and any vault_key_id that is not lowercase hex. The old
-//     neptun_ics_url (vc3) stays for older app builds.
+//     neptun_ics_url (vc3) stays only until the first device that can seal
+//     reads it: that device moves it into neptun_link_e2e and clears it, so
+//     older builds on the account's other devices lose their Neptun link.
 //   - device_pairings relays the vault key from a signed-in device to a new
 //     one: the new device creates a record with its public key, the old one
 //     fills in sender_pub and sealed, and the new device sees them arrive over

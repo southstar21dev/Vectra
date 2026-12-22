@@ -181,6 +181,7 @@ func TestSuperuserBindings(t *testing.T) {
 		{"account email", http.MethodPost, "/api/vectra/account/email", http.StatusForbidden},
 		{"neptun replace", http.MethodPost, "/api/vectra/neptun/replace", http.StatusForbidden},
 		{"passkeys list", http.MethodGet, "/api/vectra/passkeys", http.StatusForbidden},
+		{"device sign-out", http.MethodPost, "/api/vectra/devices/abc/sign-out", http.StatusForbidden},
 	} {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {

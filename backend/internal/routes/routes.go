@@ -6,6 +6,7 @@ import (
 
 	"vectra/pb/internal/account"
 	"vectra/pb/internal/crypto"
+	"vectra/pb/internal/devices"
 	"vectra/pb/internal/futar"
 	"vectra/pb/internal/limits"
 	"vectra/pb/internal/neptun"
@@ -81,6 +82,9 @@ func Register(se *core.ServeEvent, d Deps) {
 	// JWT-gated; stores the push token of one of the caller's own devices rows
 	// (the push fields are Hidden, so the records API cannot set them).
 	g.POST("/devices/{id}/push", push.TokenHandler(d.Push)).Bind(apis.RequireAuth("users"))
+	// JWT-gated; signs one of the caller's own devices out: ends every session of
+	// the account and answers with a new one for the caller.
+	g.POST("/devices/{id}/sign-out", devices.SignOutHandler).Bind(apis.RequireAuth("users"))
 	// Public: the page reset emails link to (the token travels in the URL fragment, never to the
 	// server); it posts to PocketBase's own confirm-password-reset endpoint.
 	se.Router.GET(resetpage.Path, resetpage.Handler)

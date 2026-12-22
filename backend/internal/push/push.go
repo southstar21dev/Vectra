@@ -176,7 +176,8 @@ func (s *Service) sender(kind string) Sender {
 }
 
 // Register binds the devices hooks: the new-device trigger on create and
-// update, and the one-row-per-token rule. Call it once during boot.
+// update, the one-row-per-token rule, and dropping the tokens when the
+// account's sessions end. Call it once during boot.
 func Register(app core.App, s *Service) {
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
 		log.Print(s.Status())
@@ -199,6 +200,18 @@ func Register(app core.App, s *Service) {
 	app.OnRecordCreate(DevicesCollection).BindFunc(releaseToken)
 	app.OnRecordUpdate(DevicesCollection).BindFunc(releaseToken)
 
+	// Every session just ended (a password or email change, a device signed
+	// out): none of the devices hears about the account until it signs in
+	// again. One that still is sends its token on its next check-in.
+	app.OnRecordAfterUpdateSuccess("users").BindFunc(func(e *core.RecordEvent) error {
+		if original := e.Record.Original(); !original.IsNew() && e.Record.TokenKey() != original.TokenKey() {
+			if err := clearUserTokens(e.App, e.Record.Id); err != nil {
+				e.App.Logger().Error("push: could not clear tokens after the sessions ended", "user", e.Record.Id, "error", err)
+			}
+		}
+		return e.Next()
+	})
+
 	// After the save is committed: a new row that needs its links, or an
 	// existing one whose needs_link just turned on.
 	app.OnRecordAfterCreateSuccess(DevicesCollection).BindFunc(func(e *core.RecordEvent) error {
@@ -213,6 +226,21 @@ func Register(app core.App, s *Service) {
 		}
 		return e.Next()
 	})
+}
+
+// clearUserTokens forgets where all of user's devices get their pushes.
+func clearUserTokens(app core.App, user string) error {
+	rows, err := app.FindRecordsByFilter(DevicesCollection, "user = {:user} && push_token != ''", "", 0, 0, dbx.Params{"user": user})
+	if err != nil {
+		return err
+	}
+	for _, rec := range rows {
+		clearPush(rec)
+		if err := app.Save(rec); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func clearTokenElsewhere(app core.App, token, id string) error {

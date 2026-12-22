@@ -64,6 +64,10 @@ hand the end-to-end sealed links over by QR. Migration 1700000018 adds the field
   calls `POST /api/vectra/devices/{id}/push` with `{"token", "kind", "topic"}` for its own row
   (`topic` is the bundle id, required for APNs and checked against `VECTRA_APNS_TOPICS`); an empty
   token clears push. A token held by any other row is cleared there first. Answers 204.
+- **Ended sessions:** a password or email change, or signing a device out, clears the token on all of
+  the user's rows. A device that is still signed in sends its token again on its next check-in.
+- **Signing a device out:** `POST /api/vectra/devices/{id}/sign-out` (`internal/devices`) deletes one of
+  the caller's rows, ends every session of the account and answers with a new token for the caller.
 - **Dead tokens:** APNs 410, `BadDeviceToken` or `Unregistered`, and FCM `UNREGISTERED`,
   `SENDER_ID_MISMATCH` or an `INVALID_ARGUMENT` about the token clear that row's token. Other failures
   are only logged (never with the token).

@@ -464,3 +464,24 @@ func TestPushFieldsThroughTheAPI(t *testing.T) {
 	require.Equal(t, "A Pixel signed in. Link it to bring over your timetable and Moodle.", got[0].Body)
 	require.Equal(t, apnsTokenB, reload(t, app, tokenRow).GetString("push_token"))
 }
+
+// Once every session has ended, no device hears about the account until it is
+// signed in again and sends its token.
+func TestEndingSessionsForgetsPushTokens(t *testing.T) {
+	app := pushApp(t, New(&fakeSender{}, &fakeSender{}, nil))
+	user, _ := newUser(t, app, "sessions@example.com")
+	other, _ := newUser(t, app, "other@example.com")
+	mine := newDevice(t, app, user, "Phone", map[string]any{"push_token": "t1", "push_kind": KindFCM})
+	theirs := newDevice(t, app, other, "Phone", map[string]any{"push_token": "t2", "push_kind": KindFCM})
+
+	user, err := app.FindRecordById("users", user.Id)
+	require.NoError(t, err)
+	user.Set("full_name", "New name")
+	require.NoError(t, app.Save(user))
+	require.Equal(t, "t1", reload(t, app, mine).GetString("push_token"))
+
+	user.SetPassword("another-password")
+	require.NoError(t, app.Save(user))
+	require.Empty(t, reload(t, app, mine).GetString("push_token"))
+	require.Equal(t, "t2", reload(t, app, theirs).GetString("push_token"))
+}

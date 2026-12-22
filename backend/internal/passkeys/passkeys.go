@@ -1,6 +1,7 @@
 package passkeys
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -332,9 +333,23 @@ func RegisterRevokeOnCredentialChange(app core.App) {
 			if e.Record.Original().IsNew() || e.Record.Original().TokenKey() == e.Record.TokenKey() {
 				return nil
 			}
+			if e.Context != nil && e.Context.Value(keepPasskeys{}) != nil {
+				return nil
+			}
 			return revokeUserPasskeys(txApp, e.Record.Id)
 		})
 	})
+}
+
+// keepPasskeys marks a tokenKey rotation that is not a credential change.
+type keepPasskeys struct{}
+
+// EndSessions ends every session of user by rotating the tokenKey, for signing
+// a device out. The password and email are the ones the owner knows, so the
+// passkeys stay, unlike in RegisterRevokeOnCredentialChange.
+func EndSessions(app core.App, user *core.Record) error {
+	user.RefreshTokenKey()
+	return app.SaveWithContext(context.WithValue(context.Background(), keepPasskeys{}, true), user)
 }
 
 // revokeUserPasskeys deletes every passkey and passkey challenge owned by

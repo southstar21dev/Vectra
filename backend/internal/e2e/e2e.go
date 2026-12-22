@@ -7,6 +7,8 @@
 //   - refuse a non-empty users.neptun_link_e2e / moodle_link_e2e without the
 //     "e2e1:" prefix (plaintext must never be stored) and a vault_key_id that
 //     is not lowercase hex;
+//   - refuse a second vault_key_id while the account has one, unless the
+//     request starts over by clearing both links;
 //   - keep the pairing relay honest: a new record carries no sealed key yet,
 //     user and new_pub never change, expires_at is server-set, at most
 //     MaxLivePairings unexpired records per user, and a cron job deletes
@@ -16,6 +18,7 @@ package e2e
 import (
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
@@ -52,6 +55,42 @@ func RegisterUserLinkGuard(app core.App) {
 	app.OnRecordValidate("users").BindFunc(func(e *core.RecordEvent) error {
 		if errs := validateUserLinks(e.Record); len(errs) > 0 {
 			return errs
+		}
+		return e.Next()
+	})
+}
+
+// RegisterVaultKeyGuard lets only one device make the account's vault key. Two
+// devices that both found none would each write their own, and links sealed
+// with the first could never be opened again. Replacing a key is starting over,
+// which clears both sealed links in the same request.
+func RegisterVaultKeyGuard(app core.App) {
+	var mu sync.Mutex
+	app.OnRecordUpdateRequest("users").BindFunc(func(e *core.RecordRequestEvent) error {
+		next := e.Record.GetString("vault_key_id")
+		if next == "" || next == e.Record.Original().GetString("vault_key_id") {
+			return e.Next()
+		}
+		// One at a time, against the row as it is now rather than when the request began.
+		mu.Lock()
+		defer mu.Unlock()
+		stored, err := e.App.FindRecordById("users", e.Record.Id)
+		if err != nil {
+			return e.NotFoundError("", err)
+		}
+		current := stored.GetString("vault_key_id")
+		startsOver := e.Record.GetString("neptun_link_e2e") == "" && e.Record.GetString("moodle_link_e2e") == ""
+		if startsOver {
+			info, err := e.RequestInfo()
+			if err != nil {
+				return e.BadRequestError("Invalid request body", err)
+			}
+			_, neptun := info.Body["neptun_link_e2e"]
+			_, moodle := info.Body["moodle_link_e2e"]
+			startsOver = neptun && moodle
+		}
+		if current != "" && current != next && !startsOver {
+			return e.BadRequestError("The account already has a vault key.", nil)
 		}
 		return e.Next()
 	})
