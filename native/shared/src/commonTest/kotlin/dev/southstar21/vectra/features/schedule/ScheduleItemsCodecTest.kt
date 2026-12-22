@@ -8,31 +8,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class ScheduleItemsCodecTest {
-    private val item = StoredScheduleItem(
-        "11111111-1111-4111-8111-111111111111", "shift", "Work", "2026-09-07", "09:00", "12:00",
-        updatedAt = null, pendingSync = true,
-    )
-    private val event = ScheduleEvent(
-        id = "22222222-2222-4222-8222-222222222222", userId = "user-1", courseName = "Seminar", courseCode = "CS101-G01",
-        dayOfWeek = 1, startTime = "10:00", endTime = "11:00", color = "#000000", semester = "2026/27/1",
-        semesterStart = "2026-09-07", semesterEnd = "2026-12-14", eventType = "class", attendanceType = null,
-        csvMetadata = JsonObject(emptyMap()), source = "neptun",
-    )
-
-    @Test fun newOverlapStaysUnacknowledged() {
-        val queued = enqueueScheduleItemUpsert(createEmptyScheduleItemsState(), item, null)
-        val result = reconcileQueuedItemConflicts(queued, listOf(event))
-        assertEquals(1, result.queue.size)
-        assertEquals("upsert", result.queue[0].kind)
-        assertEquals(emptyList(), result.queue[0].item!!.acknowledgedConflictKeys)
-        assertEquals(emptyList(), result.items[0].acknowledgedConflictKeys)
-    }
-
-    @Test fun noConflictLeavesStateUnchanged() {
-        val queued = enqueueScheduleItemUpsert(createEmptyScheduleItemsState(), item.copy(acknowledgedConflictKeys = listOf("prior-conflict")), null)
-        assertEquals(queued, reconcileQueuedItemConflicts(queued, emptyList()))
-    }
-
     private val cleartext = """{"type":"shift","title":"Work","date":"2026-09-07","startTime":"09:00","endTime":"12:00","acknowledgedConflictKeys":[]}"""
     private fun row(id: String = "pb15charrecord", clientId: String = "11111111-1111-4111-8111-111111111111", payload: String = "vc2:$cleartext") =
         JsonObject(

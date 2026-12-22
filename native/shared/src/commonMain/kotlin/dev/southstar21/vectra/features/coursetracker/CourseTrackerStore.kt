@@ -2,10 +2,10 @@ package dev.southstar21.vectra.features.coursetracker
 
 import dev.southstar21.vectra.core.time.nowInBudapest
 import dev.southstar21.vectra.features.schedule.TrackerCourses
+import dev.southstar21.vectra.features.schedule.differentCourseCodes
 import dev.southstar21.vectra.features.schedule.getBaseCourseCode
 import dev.southstar21.vectra.features.schedule.isGroupOnlyCode
 import dev.southstar21.vectra.features.schedule.normalizeTime
-import kotlin.time.Instant
 
 /**
  * The pure tracker-store layer plus the mutations the repository applies
@@ -13,53 +13,6 @@ import kotlin.time.Instant
  * [resolveCourseKey]; trackers left under older mangled keys are adopted and
  * rekeyed on their next write.
  */
-
-private fun markedAtMs(session: AttendanceSession): Long =
-    session.markedAt?.let { runCatching { Instant.parse(it).toEpochMilliseconds() }.getOrNull() } ?: 0L
-
-private fun updatedAtMs(tracker: CourseTracker): Long =
-    runCatching { Instant.parse(tracker.updatedAt).toEpochMilliseconds() }.getOrDefault(0L)
-
-/**
- * Local vs cloud: the newest version of each tracker wins its fields (local on a tie), but the
- * attendance marks of both sides are combined (see [mergeAttendanceMarks]), so two devices that
- * each marked something in the same course before syncing keep both. Trackers on one side only
- * are kept. A stale cloud snapshot must never revert a just-applied local update whose upload
- * is still in flight.
- */
-internal fun mergeTrackerData(local: CourseTrackerData, cloud: CourseTrackerData): CourseTrackerData {
-    val trackers = LinkedHashMap(cloud.trackers)
-    for ((key, localTracker) in local.trackers) {
-        val cloudTracker = trackers[key]
-        trackers[key] = when {
-            cloudTracker == null -> localTracker
-            updatedAtMs(localTracker) >= updatedAtMs(cloudTracker) -> mergeAttendanceMarks(localTracker, cloudTracker)
-            else -> mergeAttendanceMarks(cloudTracker, localTracker)
-        }
-    }
-    return CourseTrackerData(1, trackers)
-}
-
-/**
- * [newer] with the student's own work from [older] added back: a session both copies have takes
- * the status changed last (by [AttendanceSession.markedAt]; the newer copy on a tie or without
- * clocks), and a marked or custom session only [older] has is kept unless the newer copy deleted
- * that slot. Unmarked generated sessions are not carried over; the reconciler regenerates them.
- */
-private fun mergeAttendanceMarks(newer: CourseTracker, older: CourseTracker): CourseTracker {
-    val removed = newer.attendance.removedSessionKeys.toSet()
-    val olderWork = older.attendance.sessions.filter { (it.isCustom == true || it.status != AttendanceStatus.Unmarked) && sessionSlotKey(it) !in removed }
-    val olderById = older.attendance.sessions.associateBy { it.id }
-    val olderBySlot = older.attendance.sessions.associateBy { sessionSlotKey(it) }
-    val merged = newer.attendance.sessions.map { s ->
-        val counterpart = olderById[s.id] ?: olderBySlot[sessionSlotKey(s)]
-        if (counterpart != null && markedAtMs(counterpart) > markedAtMs(s)) counterpart.copy(id = s.id) else s
-    }
-    val have = merged.map { it.id }.toSet() + merged.map { sessionSlotKey(it) }.toSet()
-    val extra = olderWork.filter { it.id !in have && sessionSlotKey(it) !in have }
-    val unchanged = merged == newer.attendance.sessions && extra.isEmpty()
-    return if (unchanged) newer else newer.copy(attendance = newer.attendance.copy(sessions = deduplicateSessions(merged + extra)))
-}
 
 private fun splitCourseKey(key: String): Pair<String, String> {
     val idx = key.lastIndexOf('_')
@@ -113,42 +66,9 @@ private class SameCourse(identity: CourseIdentity) {
     val baseCode = getBaseCourseCode(identity.courseCode)
     val baseTitle = TrackerCourses.baseTitle(identity.courseName)
     fun byCode(t: CourseTracker) = baseCode.length >= 4 && t.courseCode.isNotEmpty() && getBaseCourseCode(t.courseCode) == baseCode
-    fun byTitle(t: CourseTracker) = baseTitle.length >= 3 && t.courseName.isNotEmpty() && TrackerCourses.baseTitle(t.courseName) == baseTitle
-}
-
-/**
- * One course's trackers combined into one, losing nothing the student entered: every attendance
- * mark (the one changed last where both have the slot), every points item, deleted slots that
- * nobody marked, and the limits and scale of the copy the student confirmed (else the newest).
- */
-internal fun combineTrackers(trackers: List<CourseTracker>): CourseTracker {
-    val sorted = trackers.sortedByDescending(::updatedAtMs)
-    return sorted.drop(1).fold(sorted.first()) { acc, older -> absorb(acc, older) }
-}
-
-private fun absorb(newer: CourseTracker, older: CourseTracker): CourseTracker {
-    // A mark in one copy beats a deletion of that slot in the other: merge marks first, then apply
-    // the deletions nobody marked.
-    val marks = mergeAttendanceMarks(newer.copy(attendance = newer.attendance.copy(removedSessionKeys = emptyList())), older)
-    fun isWork(it: AttendanceSession) = it.isCustom == true || it.status != AttendanceStatus.Unmarked
-    val keptSlots = marks.attendance.sessions.filter(::isWork).map { sessionSlotKey(it) }.toSet()
-    val removed = (newer.attendance.removedSessionKeys + older.attendance.removedSessionKeys).distinct().filter { it !in keptSlots }.toSet()
-    val sessions = marks.attendance.sessions.filter { isWork(it) || sessionSlotKey(it) !in removed }
-    val rules = if (!newer.settingsConfirmed && older.settingsConfirmed) older else newer
-    val assessmentIds = newer.points.assessments.map { it.id }.toSet()
-    return marks.copy(
-        instructor = newer.instructor.nonEmpty() ?: older.instructor.nonEmpty(),
-        location = newer.location.nonEmpty() ?: older.location.nonEmpty(),
-        color = newer.color.nonEmpty() ?: older.color.nonEmpty(),
-        settingsConfirmed = newer.settingsConfirmed || older.settingsConfirmed,
-        attendance = marks.attendance.copy(
-            maxAbsencesAllowed = rules.attendance.maxAbsencesAllowed,
-            minAttendancePercent = rules.attendance.minAttendancePercent,
-            sessions = sessions,
-            removedSessionKeys = removed.toList(),
-        ),
-        points = rules.points.copy(assessments = newer.points.assessments + older.points.assessments.filter { it.id !in assessmentIds }),
-    )
+    private val code = identity.courseCode
+    /** Two codes that each name a course, and not the same one, beat an equal title. */
+    fun byTitle(t: CourseTracker) = !differentCourseCodes(code, t.courseCode) && baseTitle.length >= 3 && t.courseName.isNotEmpty() && TrackerCourses.baseTitle(t.courseName) == baseTitle
 }
 
 /** [tracker] at [key]; [legacyKeys] are the keys it was combined from, removed when it is stored. */
@@ -214,7 +134,7 @@ internal fun applySetAttendanceStatus(
 ): CourseTrackerData {
     val canonicalKey = resolveCourseKey(identity)
     val found = getOrCreateTrackerFromStore(data.trackers, canonicalKey, identity)
-    val tracker = found.tracker!!
+    val tracker = found.tracker!!.withClocks()
     val sessions = deduplicateSessions(tracker.attendance.sessions)
     // Zero-padded HH:mm so `8:00` and `08:00` never diverge.
     val normStart = normalizeTime(startTime)
@@ -251,13 +171,12 @@ internal fun applySetAttendanceStatus(
         nextSessions = deduplicateSessions(sessions + created)
     }
     // Marking a slot again is an explicit "I want this session": drop its tombstone.
-    val removed = if (status == AttendanceStatus.Unmarked) tracker.attendance.removedSessionKeys
-    else tracker.attendance.removedSessionKeys.filter { it != changedSlot }
+    val attendance = tracker.attendance.copy(sessions = nextSessions)
     return data.copy(
         trackers = commitTracker(
             data.trackers,
             canonicalKey,
-            tracker.copy(attendance = tracker.attendance.copy(sessions = nextSessions, removedSessionKeys = removed), updatedAt = now),
+            tracker.copy(attendance = if (status == AttendanceStatus.Unmarked) attendance else attendance.keepingSlot(changedSlot, now), updatedAt = now),
             found.legacyKeys,
         ),
     )
@@ -279,7 +198,8 @@ private fun CourseTrackerData.withTracker(
     val canonicalKey = resolveCourseKey(identity)
     val found = if (create) getOrCreateTrackerFromStore(trackers, canonicalKey, identity) else findTrackerInStore(trackers, canonicalKey, identity)
     val tracker = found.tracker ?: return this
-    val next = change(tracker).copy(courseKey = found.key, updatedAt = if (bumpUpdatedAt) now else tracker.updatedAt)
+    val next = change(if (bumpUpdatedAt) tracker.withClocks() else tracker)
+        .copy(courseKey = found.key, updatedAt = if (bumpUpdatedAt) now else tracker.updatedAt)
     return copy(trackers = commitTracker(trackers, found.key, next, found.legacyKeys))
 }
 
@@ -291,10 +211,7 @@ internal fun applyAddSession(data: CourseTrackerData, identity: CourseIdentity, 
     val slot = sessionSlotKey(session)
     return data.withTracker(identity, now) {
         it.copy(
-            attendance = it.attendance.copy(
-                sessions = deduplicateSessions(it.attendance.sessions + session),
-                removedSessionKeys = it.attendance.removedSessionKeys.filter { k -> k != slot },
-            ),
+            attendance = it.attendance.copy(sessions = deduplicateSessions(it.attendance.sessions + session)).keepingSlot(slot, now),
         )
     }
 }
@@ -306,6 +223,7 @@ internal fun applyRemoveSession(data: CourseTrackerData, identity: CourseIdentit
             attendance = it.attendance.copy(
                 sessions = it.attendance.sessions.filter { s -> s.id != session.id },
                 removedSessionKeys = (it.attendance.removedSessionKeys + sessionSlotKey(session)).distinct(),
+                slotChangedAt = it.attendance.slotChangedAt + (sessionSlotKey(session) to now),
             ),
         )
     }
@@ -315,12 +233,30 @@ internal fun applyRestoreSession(data: CourseTrackerData, identity: CourseIdenti
     val slot = sessionSlotKey(session)
     return data.withTracker(identity, now, create = false) {
         it.copy(
-            attendance = it.attendance.copy(
-                sessions = deduplicateSessions(it.attendance.sessions + session),
-                removedSessionKeys = it.attendance.removedSessionKeys.filter { k -> k != slot },
-            ),
+            attendance = it.attendance.copy(sessions = deduplicateSessions(it.attendance.sessions + session)).keepingSlot(slot, now),
         )
     }
+}
+
+/** The student wants a session at [slot]: its tombstone goes, with the time, so another device's older deletion loses. */
+private fun TrackerAttendance.keepingSlot(slot: String, now: String): TrackerAttendance =
+    if (slot !in removedSessionKeys && slot !in slotChangedAt) this
+    else copy(removedSessionKeys = removedSessionKeys.filter { it != slot }, slotChangedAt = slotChangedAt + (slot to now))
+
+/** The tracker of [from] moved to [to]'s key, combined with the one already there if any. */
+internal fun applyMoveTracker(data: CourseTrackerData, from: CourseIdentity, to: CourseIdentity, now: String = nowIso()): CourseTrackerData {
+    val oldKey = resolveCourseKey(from)
+    val newKey = resolveCourseKey(to)
+    val moving = data.trackers[oldKey]?.takeIf { oldKey != newKey } ?: return data
+    val target = data.trackers[newKey]
+    val moved = (if (target != null) combineTrackers(listOf(moving, target)) else moving).withClocks().copy(
+        courseKey = newKey,
+        courseName = to.courseName.nonEmpty() ?: moving.courseName,
+        courseCode = to.courseCode.orEmpty(),
+        semester = to.semester.orEmpty(),
+        updatedAt = now,
+    )
+    return data.copy(trackers = commitTracker(data.trackers, newKey, moved, listOf(oldKey)))
 }
 
 /** The Course Hub's regenerated sessions for the course. */
@@ -333,14 +269,24 @@ internal fun applyAssessments(
     identity: CourseIdentity,
     now: String = nowIso(),
     mutate: (List<AssessmentItem>) -> List<AssessmentItem>,
-): CourseTrackerData = data.withTracker(identity, now) { it.copy(points = it.points.copy(assessments = mutate(it.points.assessments))) }
+): CourseTrackerData = data.withTracker(identity, now) { it.copy(points = it.points.withAssessments(mutate(it.points.assessments), now)) }
+
+/** [next] as the items: new and changed ones are stamped with [now], missing ones leave a tombstone. */
+private fun TrackerPoints.withAssessments(next: List<AssessmentItem>, now: String): TrackerPoints {
+    val before = assessments.associateBy { it.id }
+    val ids = next.map { it.id }.toSet()
+    return copy(
+        assessments = next.map { if (before[it.id] == it) it else it.copy(updatedAt = now) },
+        removedAssessments = (removedAssessments - ids) + before.keys.filter { it !in ids }.associateWith { now },
+    )
+}
 
 internal fun applyGradingScale(data: CourseTrackerData, identity: CourseIdentity, scale: List<GradingScaleTier>, now: String = nowIso()) =
-    data.withTracker(identity, now) { it.copy(settingsConfirmed = true, points = it.points.copy(gradingScale = scale)) }
+    data.withTracker(identity, now) { it.copy(settingsConfirmed = true, rulesUpdatedAt = now, points = it.points.copy(gradingScale = scale)) }
 
 /** Marks the attendance limits + grading scale as checked against the syllabus. */
 internal fun applyConfirmSettings(data: CourseTrackerData, identity: CourseIdentity, now: String = nowIso()) =
-    data.withTracker(identity, now) { it.copy(settingsConfirmed = true) }
+    data.withTracker(identity, now) { it.copy(settingsConfirmed = true, rulesUpdatedAt = now) }
 
 internal data class TrackerLimits(
     val maxAbsencesAllowed: Int?,
@@ -353,6 +299,7 @@ internal fun applyLimits(data: CourseTrackerData, identity: CourseIdentity, limi
     data.withTracker(identity, now) {
         it.copy(
             settingsConfirmed = true,
+            rulesUpdatedAt = now,
             attendance = it.attendance.copy(maxAbsencesAllowed = limits.maxAbsencesAllowed, minAttendancePercent = limits.minAttendancePercent),
             points = it.points.copy(
                 useWeightedCategories = limits.useWeightedCategories ?: it.points.useWeightedCategories,

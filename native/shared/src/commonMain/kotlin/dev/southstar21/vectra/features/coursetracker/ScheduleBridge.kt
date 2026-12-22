@@ -70,6 +70,11 @@ internal class CourseTrackerScheduleHooks(tracker: Lazy<CourseTrackerRepository>
 
     override fun courseKey(event: ScheduleEvent): String = resolveCourseKey(event)
 
+    override fun classChanged(before: ScheduleEvent, after: ScheduleEvent, events: List<ScheduleEvent>) {
+        val old = resolveCourseKey(before)
+        if (events.none { it.id != before.id && resolveCourseKey(it) == old }) repo.moveTracker(identity(before), identity(after))
+    }
+
     override fun presentStreak(event: ScheduleEvent, date: String): Int {
         val tracker = findTracker(repo.data.value, identity(event)) ?: return 0
         // "In a row" for this class: a seminar's streak skips the same course's lectures and labs.

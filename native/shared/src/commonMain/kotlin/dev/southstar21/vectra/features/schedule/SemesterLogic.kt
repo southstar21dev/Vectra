@@ -32,6 +32,18 @@ internal fun getCurrentSemester(at: Instant = Clock.System.now()): String {
     return getSemesterFromYearMonth(now.year, now.month)
 }
 
+/** The semester in session and the one after it, which a new class can be put in. */
+internal fun semestersToPlan(at: Instant = Clock.System.now()): List<String> {
+    val now = nowInBudapest(at)
+    val current = getSemesterFromYearMonth(now.year, now.month)
+    val next = when {
+        now.month == 1 -> getSemesterFromYearMonth(now.year, 2)
+        now.month >= 8 -> getSemesterFromYearMonth(now.year + 1, 2)
+        else -> getSemesterFromYearMonth(now.year, 9)
+    }
+    return listOf(current, next)
+}
+
 // ---- Semester selection -------------------------------------------------------
 
 internal data class SemesterTaggedEvent(val semester: String, val semesterEnd: String? = null)

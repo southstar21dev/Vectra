@@ -10,6 +10,7 @@ import dev.southstar21.vectra.core.auth.AuthRepository
 import dev.southstar21.vectra.core.vault.Links
 import dev.southstar21.vectra.core.vault.VaultState
 import io.ktor.client.HttpClient
+import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -182,7 +183,7 @@ internal class ScheduleRepository(
 
     /** Before an explicit sign-out: true when no personal-item change is left only on this device. */
     suspend fun flushPendingWrites(): Boolean = itemsSync.flushPending()
-    suspend fun saveItem(candidate: ScheduleItem): StoredScheduleItem = itemsSync.saveItem(candidate)
+    suspend fun saveItem(candidate: ScheduleItem, startedFrom: JsonObject? = null): StoredScheduleItem = itemsSync.saveItem(candidate, startedFrom)
     suspend fun deleteItem(id: String) = itemsSync.deleteItem(id)
     suspend fun toggleTaskCompleted(item: ScheduleItem): ScheduleItem = itemsSync.toggleTaskCompleted(item)
     fun resolveSyncConflict(id: String, resolution: String) = itemsSync.resolveSyncConflict(id, resolution)

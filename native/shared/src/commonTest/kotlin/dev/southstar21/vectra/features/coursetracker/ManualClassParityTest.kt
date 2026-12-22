@@ -1,6 +1,7 @@
 package dev.southstar21.vectra.features.coursetracker
 
 import dev.southstar21.vectra.features.schedule.ScheduleEvent
+import dev.southstar21.vectra.features.schedule.TrackerCourses
 import dev.southstar21.vectra.features.schedule.classOccursOnDate
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.JsonObject
@@ -64,5 +65,43 @@ class ManualClassParityTest {
 
     @Test fun weeklyManualClassStartsAtSemesterWeekOne() {
         assertEquals("2026-08-31", datesOn("2026-11-24", "weekly").first())
+    }
+
+    private val old = CourseIdentity(courseName = "Drawing", semester = "2026/27/1")
+    private val new = CourseIdentity(courseName = "Figure drawing", semester = "2026/27/1")
+
+    private fun drawing(): CourseTrackerData {
+        val marked = applySetAttendanceStatus(createEmptyTrackerData(), old, "2026-11-02", AttendanceStatus.Absent, "10:00", now = "2026-11-02T12:00:00Z")
+        return applyAssessments(marked, old, "2026-11-03T12:00:00Z") { it + AssessmentItem(id = "a", name = "Portfolio", earnedPoints = 8.0, maxPoints = 10.0) }
+    }
+
+    @Test fun aRenamedClassTakesItsAttendanceAndPointsAlong() {
+        val tracker = applyMoveTracker(drawing(), old, new, "2026-11-04T12:00:00Z").trackers.values.single()
+        assertEquals(resolveCourseKey(new), tracker.courseKey)
+        assertEquals("Figure drawing", tracker.courseName)
+        assertEquals(AttendanceStatus.Absent, tracker.attendance.sessions.single().status)
+        assertEquals(listOf("a"), tracker.points.assessments.map { it.id })
+    }
+
+    @Test fun movingOntoACourseThatHasATrackerKeepsBoth() {
+        val both = applySetAttendanceStatus(drawing(), new, "2026-11-09", AttendanceStatus.Present, "10:00", now = "2026-11-09T12:00:00Z")
+        val tracker = applyMoveTracker(both, old, new, "2026-11-10T12:00:00Z").trackers.values.single()
+        assertEquals(setOf("2026-11-02", "2026-11-09"), tracker.attendance.sessions.map { it.date }.toSet())
+        assertEquals(listOf("a"), tracker.points.assessments.map { it.id })
+    }
+
+    @Test fun aClassWithoutSemesterStartsEachSemesterAfresh() {
+        val always = CourseIdentity(courseName = "Drawing")
+        var data = applySetAttendanceStatus(createEmptyTrackerData(), always, "2026-11-02", AttendanceStatus.Absent, "10:00", now = "2026-11-02T12:00:00Z")
+        data = applySetAttendanceStatus(data, always, "2027-03-01", AttendanceStatus.Absent, "10:00", now = "2027-03-01T12:00:00Z")
+        val tracker = data.trackers.values.single()
+        assertEquals(listOf("2027-03-01"), sessionsThisSemester(tracker, "2027-03-02").map { it.date })
+        assertEquals(2, sessionsThisSemester(tracker.copy(semester = "2026/27/2"), "2027-03-02").size)
+    }
+
+    @Test fun equalTitlesWithDifferentCodesAreTwoCourses() {
+        assertFalse(TrackerCourses.isSameCourse("Statistics", "STAT101-E01", "Statistics", "MATH220-E01"))
+        assertTrue(TrackerCourses.isSameCourse("Statistics", "STAT101-E01", "Statistics", "STAT101-G02"))
+        assertTrue(TrackerCourses.isSameCourse("Statistics", "E01", "Statistics", "G02"))
     }
 }

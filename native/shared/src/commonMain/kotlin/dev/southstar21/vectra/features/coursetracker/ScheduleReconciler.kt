@@ -88,7 +88,7 @@ internal fun reconcileTrackersWithSchedule(existing: CourseTrackerData, events: 
                 merged.location != tracker.location ||
                 merged.color != tracker.color ||
                 generated != existingSessions
-            if (changed) next = commitTracker(next, key, merged.copy(updatedAt = now), found.legacyKeys)
+            if (changed) next = commitTracker(next, key, merged.withClocks().copy(updatedAt = now), found.legacyKeys)
         } else {
             val created = createDefaultTracker(info.name, info.code, info.semester, info.instructor.nonEmpty(), info.location.nonEmpty(), info.color.nonEmpty())
             next = LinkedHashMap(next).apply { put(key, created.copy(courseKey = key, attendance = created.attendance.copy(sessions = generated))) }

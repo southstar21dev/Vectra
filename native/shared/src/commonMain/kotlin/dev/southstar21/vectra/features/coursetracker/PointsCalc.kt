@@ -118,10 +118,6 @@ internal fun calculatePointsSummary(
 /** What each grade means on the Hungarian five-point scale. */
 internal val GradeNames: Map<Int, String> = mapOf(5 to "Excellent", 4 to "Good", 3 to "Satisfactory", 2 to "Pass", 1 to "Fail")
 
-/** The grade a percentage earns on [scale] (1 when it clears no cutoff). */
-internal fun gradeForPercent(percent: Double, scale: List<GradingScaleTier>): Int =
-    scale.filter { it.grade >= 2 && percent >= it.minPercentage }.fold(1) { best, t -> if (t.grade > best) t.grade else best }
-
 // ---------------------------------------------------------------------------
 // Numeric input
 // ---------------------------------------------------------------------------

@@ -97,7 +97,9 @@ internal fun AttendanceTab(
     val now = rememberNowInstant(60_000)
     val todayIso = nowInBudapest(now).ymd
 
-    val sessions = remember(tracker.attendance.sessions) { deduplicateSessions(tracker.attendance.sessions).sortedWith(SessionOrder) }
+    val sessions = remember(tracker.attendance.sessions, tracker.semester, todayIso) {
+        deduplicateSessions(sessionsThisSemester(tracker, todayIso)).sortedWith(SessionOrder)
+    }
     val presentTypes = TypeOrder.filter { t -> sessions.any { it.sessionType == t } }
 
     // Fall back to "all" when the starting filter has nothing to show.

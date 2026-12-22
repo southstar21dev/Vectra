@@ -51,7 +51,9 @@ import dev.southstar21.vectra.core.designsystem.theme.vtext
 import dev.southstar21.vectra.core.time.formatMinuteOfDay
 import dev.southstar21.vectra.core.time.formatTime
 import dev.southstar21.vectra.core.time.isValidCalendarDate
+import dev.southstar21.vectra.core.network.VectraJson
 import dev.southstar21.vectra.core.time.nowInBudapest
+import kotlinx.serialization.json.jsonObject
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
@@ -81,11 +83,13 @@ internal class ItemForm(item: ScheduleItem?, initialType: String) {
     var endTime by mutableStateOf(item?.endTime ?: "10:00")
     var location by mutableStateOf(item?.location.orEmpty())
     var acknowledgedSignature by mutableStateOf<String?>(null)
+    /** The item's payload as this edit found it, so a change made on another device meanwhile is noticed. */
+    var startedFrom by mutableStateOf<String?>(null)
 
     companion object {
         /** Keeps the draft (and its id, so a retried save stays one item) when Android recreates the activity. */
         val Saver: Saver<ItemForm, Any> = listSaver(
-            save = { listOf(it.draftId, it.type, it.title, it.date, it.startTime, it.endTime, it.location, it.acknowledgedSignature) },
+            save = { listOf(it.draftId, it.type, it.title, it.date, it.startTime, it.endTime, it.location, it.acknowledgedSignature, it.startedFrom) },
             restore = { saved ->
                 val v = saved.iterator()
                 ItemForm(null, "").apply {
@@ -97,6 +101,7 @@ internal class ItemForm(item: ScheduleItem?, initialType: String) {
                     endTime = v.next() as String
                     location = v.next() as String
                     acknowledgedSignature = v.next()
+                    startedFrom = v.next()
                 }
             },
         )
@@ -127,13 +132,14 @@ internal fun ItemEditorScreen(repo: ScheduleRepository, itemId: String?, kind: S
         return
     }
     val item = stored?.let { if (reopen) it.copy(completed = false) else it }?.toItem()
-    ItemEditorContent(repo, item, items, kind, exit)
+    ItemEditorContent(repo, item, stored?.toItem(), items, kind, exit)
 }
 
 @Composable
 private fun ItemEditorContent(
     repo: ScheduleRepository,
     item: ScheduleItem?,
+    original: ScheduleItem?,
     items: List<StoredScheduleItem>,
     initialType: String,
     exit: () -> Unit,
@@ -144,7 +150,9 @@ private fun ItemEditorContent(
     val events by repo.events.collectAsStateWithLifecycle()
     val isSubmitting by repo.isSavingItem.collectAsStateWithLifecycle()
     val timeFormat = Vectra.appearance.timeFormat
-    val form = rememberSaveable(saver = ItemForm.Saver) { ItemForm(item, initialType) }
+    val form = rememberSaveable(saver = ItemForm.Saver) {
+        ItemForm(item, initialType).apply { startedFrom = original?.let { scheduleItemPayload(it).toString() } }
+    }
     var deleting by remember { mutableStateOf(false) }
     var scrolled by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -312,7 +320,7 @@ private fun ItemEditorContent(
                 val saved = candidate.copy(acknowledgedConflictKeys = acks)
                 scope.launch {
                     try {
-                        repo.saveItem(saved)
+                        repo.saveItem(saved, form.startedFrom?.let { VectraJson.parseToJsonElement(it).jsonObject })
                         toaster.success(if (saved.isShift) "Work shift saved" else "Task saved")
                         haptics.confirm()
                         exit()

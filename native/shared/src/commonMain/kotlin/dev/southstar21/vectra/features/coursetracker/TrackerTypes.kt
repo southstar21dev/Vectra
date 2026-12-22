@@ -104,6 +104,8 @@ internal data class AssessmentItem(
     @EncodeDefault(EncodeDefault.Mode.NEVER) val isCompleted: Boolean? = null,
     val date: String? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val notes: String? = null,
+    /** ISO instant of the last change, so a merge keeps the newer of two devices' copies. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val updatedAt: String? = null,
 )
 
 @Serializable
@@ -113,6 +115,8 @@ internal data class TrackerAttendance(
     val sessions: List<AttendanceSession>,
     /** Slot keys of generated sessions the student deleted; the reconciler skips them. */
     val removedSessionKeys: List<String> = emptyList(),
+    /** Slot key to the ISO instant it was last deleted or brought back, so a merge follows the later one. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val slotChangedAt: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -122,6 +126,8 @@ internal data class TrackerPoints(
     val assessments: List<AssessmentItem>,
     /** The course's total points (default 100) — the Points Earned denominator. */
     val totalPoints: Double = DefaultCourseTotalPoints,
+    /** Deleted items' ids and when they went, so another device's copy doesn't bring them back. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val removedAssessments: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -142,6 +148,8 @@ internal data class CourseTracker(
     val attendance: TrackerAttendance,
     val points: TrackerPoints,
     val updatedAt: String,
+    /** ISO instant the limits, scale and point settings last changed; they merge apart from the marks and items. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val rulesUpdatedAt: String? = null,
 )
 
 @Serializable
@@ -169,6 +177,12 @@ internal fun genId(): String = Uuid.random().toString()
 
 internal fun nowIso(): String = Clock.System.now().toString()
 
+/**
+ * [CourseTracker.updatedAt] of a tracker nobody has edited: older than any real one, so a blank
+ * course made on a device that hasn't seen the cloud's copy never replaces it.
+ */
+internal const val NeverEdited = "1970-01-01T00:00:00Z"
+
 internal fun createDefaultTracker(
     courseName: String,
     courseCode: String? = null,
@@ -191,7 +205,7 @@ internal fun createDefaultTracker(
         settingsConfirmed = false,
         attendance = TrackerAttendance(DefaultAttendanceLimits.MaxAbsencesAllowed, DefaultAttendanceLimits.MinAttendancePercent, emptyList(), emptyList()),
         points = TrackerPoints(false, DefaultGradingScale, emptyList(), DefaultCourseTotalPoints),
-        updatedAt = nowIso(),
+        updatedAt = NeverEdited,
     )
 }
 

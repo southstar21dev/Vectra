@@ -454,6 +454,6 @@ internal fun parseIcsContent(icsText: String, includeExams: Boolean = true): Par
     return ParseIcsResult(valid, errors, bySemester.keys.sorted(), bySemester)
 }
 
-/** The Google Apps Script proxy: the university blocks datacenter IPs, Google is not blocked. */
+/** The phone downloads the calendar itself: universities block datacenter addresses, so a server can't. */
 internal const val NEPTUN_FETCH_FAILED =
     "We couldn't download your Neptun calendar. Neptun may be down or busy, or the connection timed out. Check your connection and try again in a few minutes."

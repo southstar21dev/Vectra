@@ -44,6 +44,7 @@ import dev.southstar21.vectra.features.schedule.ScheduleEvent
 import dev.southstar21.vectra.features.schedule.ScheduleRepository
 import dev.southstar21.vectra.features.schedule.TrackerCourses
 import dev.southstar21.vectra.features.schedule.getCurrentSemester
+import dev.southstar21.vectra.features.schedule.mondayOf
 import dev.southstar21.vectra.features.schedule.isExam
 import dev.southstar21.vectra.features.schedule.normalizeTime
 import dev.southstar21.vectra.features.schedule.rememberExitOnce
@@ -271,7 +272,8 @@ private fun CourseHub(
             startTime = course.startTime,
             endTime = course.endTime,
             eventType = course.eventType,
-            semesterStart = semesterStart,
+            // Its Monday, as the sync counts it: a term starting midweek still has its Monday class in week one.
+            semesterStart = semesterStart?.let(::mondayOf),
             scheduleEvents = events,
             existingSessions = current,
             removedSessionKeys = tracker.attendance.removedSessionKeys,

@@ -170,14 +170,14 @@ internal class ScheduleItemsSync(
                 if (!online) return@withSession
                 try {
                     val merged = readAndMerge(uid, classes::publish) { local, read ->
-                        val revalidated = reconcileQueuedItemConflicts(mergeScheduleItemsState(local, read.items), read.events)
+                        val latest = mergeScheduleItemsState(local, read.items)
                         try {
-                            saveLocal(uid, revalidated)
+                            saveLocal(uid, latest)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Throwable) {
                             // Preserve the in-memory result even when the cache refresh fails.
-                            if (loadedFor == uid) _itemsState.value = revalidated
+                            if (loadedFor == uid) _itemsState.value = latest
                         }
                     }
                     if (merged != null) itemsFetchedAt = Clock.System.now().toEpochMilliseconds()
@@ -500,17 +500,30 @@ internal class ScheduleItemsSync(
     /**
      * Create or update an item: validate, re-check clashes on fresh data, queue, sync. Two saves of
      * one item queue in the order they were made: the second waits for the first to be queued.
+     *
+     * [startedFrom] is the item's payload when the edit began (null for a new item). When another
+     * device changed the item since, the save becomes a sync conflict to choose from; with
+     * [reapply] (a change that stands on its own) it is made on that newer version instead.
      */
-    suspend fun saveItem(candidate: ScheduleItem): StoredScheduleItem = saving {
+    suspend fun saveItem(
+        candidate: ScheduleItem,
+        startedFrom: JsonObject? = null,
+        reapply: ((ScheduleItem) -> ScheduleItem)? = null,
+    ): StoredScheduleItem = saving {
         // Pinned: the fresh read can take a while, and another account may sign in meanwhile.
         val uid = userId ?: error("Sign in to save schedule items.")
-        val stored = itemLocks.withLock(candidate.id) { sessions.withSession(uid) { queueSave(uid, candidate) } }
+        val stored = itemLocks.withLock(candidate.id) { sessions.withSession(uid) { queueSave(uid, candidate, startedFrom, reapply) } }
         executeSync()
         stored
     }
 
-    private suspend fun queueSave(uid: String, candidate: ScheduleItem): StoredScheduleItem {
-        val valid = validateScheduleItem(candidate)
+    private suspend fun queueSave(
+        uid: String,
+        candidate: ScheduleItem,
+        startedFrom: JsonObject?,
+        reapply: ((ScheduleItem) -> ScheduleItem)?,
+    ): StoredScheduleItem {
+        var valid = validateScheduleItem(candidate)
             ?: error("Enter a title, valid date, and a start/end time. Tasks cannot run overnight.")
         var validationEvents = classes.events.value
         var current = currentLocal()
@@ -534,11 +547,16 @@ internal class ScheduleItemsSync(
                 error("Could not check your latest schedule. Please try again or save while offline.")
             }
         }
-        val currentItem = current.items.firstOrNull { it.id == valid.id }
+        val currentItem = current.items.firstOrNull { it.id == candidate.id }
+        var base = currentItem?.updatedAt
+        if (changedSince(startedFrom, currentItem)) {
+            val newest = currentItem?.toItem()
+            if (newest != null && reapply != null) valid = reapply(newest) else base = StaleEditBase
+        }
         val itemConflicts = getConflictsForItem(valid, current.items.map { it.toItem() }, validationEvents)
         throwForUnacknowledgedConflicts(itemConflicts, valid.acknowledgedConflictKeys)
         val stored = valid.stored(updatedAt = currentItem?.updatedAt, pendingSync = true)
-        stateLock.withLock { persistLocalState(uid, enqueueScheduleItemUpsert(currentLocal(), stored, currentItem?.updatedAt)) }
+        stateLock.withLock { persistLocalState(uid, enqueueScheduleItemUpsert(currentLocal(), stored, base)) }
         return stored
     }
 
@@ -567,7 +585,10 @@ internal class ScheduleItemsSync(
         val override = CompletionOverride(completed)
         completionOverrides.update { it + (item.id to override) }
         try {
-            return saveItem(item.copy(completed = completed, acknowledgedConflictKeys = if (completed) item.acknowledgedConflictKeys else emptyList())).toItem()
+            val toggle = { task: ScheduleItem ->
+                task.copy(completed = completed, acknowledgedConflictKeys = if (completed) task.acknowledgedConflictKeys else emptyList())
+            }
+            return saveItem(toggle(item), startedFrom = scheduleItemPayload(item), reapply = toggle).toItem()
         } finally {
             // A second tap may have replaced this one while it was saving.
             completionOverrides.update { if (it[item.id] === override) it - item.id else it }
@@ -632,3 +653,7 @@ internal class KeyedMutex {
         }
     }
 }
+
+/** Whether [current] is no longer the version an edit [startedFrom] (null: a new item, or nothing to compare). */
+private fun changedSince(startedFrom: JsonObject?, current: StoredScheduleItem?): Boolean =
+    startedFrom != null && current?.let { scheduleItemPayload(it.toItem()) } != startedFrom

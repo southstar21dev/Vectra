@@ -416,11 +416,6 @@ class PointsCalcTest {
         assertClose(40.0, s.overallPercentage, 5)
     }
 
-    @Test fun gradeForPercent() {
-        assertEquals(5, gradeForPercent(90.0, DefaultGradingScale))
-        assertEquals(2, gradeForPercent(50.0, DefaultGradingScale))
-        assertEquals(1, gradeForPercent(10.0, DefaultGradingScale))
-    }
 }
 
 class NumericInputTest {

@@ -80,17 +80,3 @@ internal fun throwForUnacknowledgedConflicts(conflicts: List<ScheduleConflict>, 
     val open = conflicts.filter { it.needsAcknowledgment && it.key !in ack }
     if (open.isNotEmpty()) throw ScheduleItemConflictException(open)
 }
-
-/**
- * Never manufacture an acknowledgment during background reconciliation: queued
- * intervals are re-validated, but unacknowledged keys stay absent from the item.
- */
-internal fun reconcileQueuedItemConflicts(
-    state: ScheduleItemsState,
-    events: List<ScheduleEvent>,
-): ScheduleItemsState {
-    for (m in state.queue) {
-        if (m.isUpsert) getConflictsForItem(m.item!!.toItem(), state.items.map { it.toItem() }, events)
-    }
-    return state
-}

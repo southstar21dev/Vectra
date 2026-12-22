@@ -25,6 +25,13 @@ internal interface ScheduleCourseTrackerHooks {
      * "+1, N in a row"): only that course's sessions of the same type (seminar, lecture, lab).
      */
     fun presentStreak(event: ScheduleEvent, date: String): Int
+
+    /**
+     * A manual class was edited from [before] to [after]. When that makes it another course (a new
+     * name, code or semester), its attendance and points move along, unless another class of
+     * [events] (the list before the edit) still belongs to the old one.
+     */
+    fun classChanged(before: ScheduleEvent, after: ScheduleEvent, events: List<ScheduleEvent>)
 }
 
 /** Minute clock: recomposes every minute so "now" states roll over. */

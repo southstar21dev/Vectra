@@ -504,6 +504,48 @@ class ScheduleSyncTest {
         assertEquals("Theirs", stored()?.title)
     }
 
+    // ---- edits begun from an older version ----------------------------------------
+
+    private val task = ScheduleItem(ItemA, ScheduleItem.TYPE_TASK, "Essay", Monday, "08:00", "09:00", completed = false)
+    private fun synced(item: ScheduleItem) = ScheduleItemsState(items = listOf(item.stored(updatedAt = "v1")))
+
+    @Test fun tickingATaskKeepsAnEditFromAnotherDevice() = scenario { b ->
+        b.seed(task.copy(title = "Essay, two pages"), "v2")
+        start(synced(task))
+        repo.toggleTaskCompleted(task)
+        drained()
+        assertEquals("Essay, two pages", b.title(ItemA))
+        assertEquals(true, stored()?.completed)
+        assertNull(stored()?.syncConflict)
+    }
+
+    @Test fun savingAnEditBegunFromAnOlderVersionIsAConflict() = scenario { b ->
+        b.seed(item(title = "Theirs"), "v2")
+        start(synced(item()))
+        repo.saveItem(item(title = "Mine"), scheduleItemPayload(item()))
+        until { stored()?.syncConflict != null }
+        assertEquals("Theirs", b.title(ItemA))
+        assertEquals("Theirs", stored()?.syncConflict?.serverItem?.title)
+        assertEquals("Mine", stored()?.title)
+    }
+
+    @Test fun savingAnEditOfAnItemDeletedElsewhereDoesNotBringItBack() = scenario { b ->
+        start(synced(item()))
+        until { b.listReads > 0 }
+        repo.saveItem(item(title = "Mine"), scheduleItemPayload(item()))
+        until { stored()?.syncConflict != null }
+        assertTrue(b.itemRows.isEmpty())
+    }
+
+    @Test fun anEditOfTheCurrentVersionJustSaves() = scenario { b ->
+        b.seed(item(), "v1")
+        start(synced(item()))
+        repo.saveItem(item(title = "Mine"), scheduleItemPayload(item()))
+        drained()
+        assertEquals("Mine", b.title(ItemA))
+        assertNull(stored()?.syncConflict)
+    }
+
     // ---- writes racing the pass --------------------------------------------------
 
     @Test fun anEditDuringACreateRebasesOntoTheCommittedVersion() = scenario { b ->

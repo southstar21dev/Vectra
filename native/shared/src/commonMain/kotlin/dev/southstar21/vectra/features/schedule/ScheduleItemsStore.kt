@@ -206,6 +206,12 @@ internal fun enqueueScheduleItemUpsert(state: ScheduleItemsState, item: StoredSc
  */
 internal const val UnconfirmedCreateBase = "unconfirmed-create"
 
+/**
+ * The base of an edit that began from a version another device has since changed or deleted: it
+ * matches no row, so the sync shows both versions instead of writing over the other one.
+ */
+internal const val StaleEditBase = "stale-edit"
+
 /** A create: never sent ([baseUpdatedAt] null) or sent without an answer. */
 internal val ScheduleItemMutation.isCreate: Boolean get() = isUpsert && (baseUpdatedAt == null || baseUpdatedAt == UnconfirmedCreateBase)
 

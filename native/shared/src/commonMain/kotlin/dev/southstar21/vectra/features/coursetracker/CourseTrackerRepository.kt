@@ -59,6 +59,10 @@ internal class CourseTrackerRepository(
     /** True until this user's cache and first cloud read have resolved. */
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    private val _loadedUser = MutableStateFlow<String?>(null)
+    /** Whose cached data is in [data], before any cloud read; null while it is being read and signed out. */
+    val loadedUser: StateFlow<String?> = _loadedUser.asStateFlow()
+
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
 
@@ -103,7 +107,9 @@ internal class CourseTrackerRepository(
                 editsUploaded = 0
                 droppedKeys = emptySet()
                 _isLoading.value = true
+                _loadedUser.value = null
                 _data.value = readCache(uid) ?: readCache(null) ?: createEmptyTrackerData()
+                _loadedUser.value = uid
                 refresh()
                 _isLoading.value = false
             }
@@ -343,6 +349,16 @@ internal class CourseTrackerRepository(
     fun addAttendanceSession(identity: CourseIdentity, session: AttendanceSession) = update { applyAddSession(it, identity, session) }
     fun removeAttendanceSession(identity: CourseIdentity, session: AttendanceSession) = update { applyRemoveSession(it, identity, session) }
     fun restoreAttendanceSession(identity: CourseIdentity, session: AttendanceSession) = update { applyRestoreSession(it, identity, session) }
+
+    /** A class became another course (renamed, or moved to another semester): its tracker follows it. */
+    fun moveTracker(from: CourseIdentity, to: CourseIdentity) {
+        val oldKey = resolveCourseKey(from)
+        val newKey = resolveCourseKey(to)
+        if (oldKey == newKey || oldKey !in _data.value.trackers) return
+        // The cloud still has the old key; without this the upload's merge would bring it back.
+        droppedKeys = droppedKeys - newKey + oldKey
+        update { applyMoveTracker(it, from, to) }
+    }
 
     /** The Course Hub's sessions regenerated from the timetable. */
     fun replaceSessions(identity: CourseIdentity, sessions: List<AttendanceSession>) = update { applySessions(it, identity, sessions) }

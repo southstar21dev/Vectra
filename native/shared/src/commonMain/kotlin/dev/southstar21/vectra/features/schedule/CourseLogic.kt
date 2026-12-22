@@ -82,6 +82,11 @@ private val CodeGroupPrefix = Regex("""^\s*[egl]\d+[-_/\s]""", RegexOption.IGNOR
 /** Whether [code] can't tell a course apart: absent, short ("E01") or the group in front. */
 internal fun isGroupOnlyCode(code: String?): Boolean =
     code.isNullOrBlank() || getBaseCourseCode(code).length < 4 || CodeGroupPrefix.containsMatchIn(code)
+
+/** Whether both codes name a course and it is not the same one. */
+internal fun differentCourseCodes(a: String?, b: String?): Boolean =
+    !isGroupOnlyCode(a) && !isGroupOnlyCode(b) && getBaseCourseCode(a) != getBaseCourseCode(b)
+
 private val LooseTime = Regex("""^(\d{1,2}):(\d{1,2})""")
 
 /** An intensive keyword in the name, code or type. */
@@ -292,8 +297,10 @@ internal fun ScheduleEvent.scheduleCourseKey(): String = ScheduleCourses.courseK
 internal class CourseNames(private val title: String, name: String?, code: String?) {
     private val raw = name.orEmpty().trim().lowercase()
     private val baseCode = getBaseCourseCode(code)
+    private val namedByCode = !isGroupOnlyCode(code)
 
     fun sameCourse(other: CourseNames): Boolean {
+        if (namedByCode && other.namedByCode && baseCode != other.baseCode) return false
         if (raw.isNotEmpty() && raw == other.raw) return true
         if (title.isNotEmpty() && title == other.title) return true
         if (baseCode.length >= 4 && baseCode == other.baseCode) {

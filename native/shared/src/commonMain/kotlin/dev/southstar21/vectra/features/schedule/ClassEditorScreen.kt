@@ -119,7 +119,8 @@ internal class ClassForm(event: ScheduleEvent?) {
     var startTime by mutableStateOf(formatHHMM(event?.startTime).ifEmpty { "09:00" })
     var endTime by mutableStateOf(formatHHMM(event?.endTime).ifEmpty { "10:30" })
     var color by mutableStateOf(event?.color?.ifEmpty { null } ?: generateEventColor())
-    var semester by mutableStateOf(event?.semester.orEmpty())
+    /** A new class belongs to this semester: one without any would carry its attendance into the next. */
+    var semester by mutableStateOf(if (event != null) event.semester else getCurrentSemester())
     var frequency by mutableStateOf(getEventFrequency(event?.csvMetadata))
 
     companion object {
@@ -180,7 +181,7 @@ private fun ClassEditorContent(repo: ScheduleRepository, tracker: ScheduleCourse
     val haptics = Vectra.haptics
     val navigator = LocalNavigator.current
     val isSubmitting by repo.isCreatingEvent.collectAsStateWithLifecycle()
-    val availableSemesters = remember(events) { scheduleSemesters(events) }
+    val semesterOptions = remember(events) { (scheduleSemesters(events) + semestersToPlan()).distinct().sorted() }
     val form = rememberSaveable(saver = ClassForm.Saver) { ClassForm(event) }
     var deleting by remember { mutableStateOf(false) }
     var scrolled by remember { mutableStateOf(false) }
@@ -262,17 +263,15 @@ private fun ClassEditorContent(repo: ScheduleRepository, tracker: ScheduleCourse
                             )
                         }
                     }
-                    if (availableSemesters.isNotEmpty()) {
-                        rows += {
-                            FormField("Semester") {
-                                VSelect(
-                                    form.semester,
-                                    listOf(SelectOption("", "All semesters")) + availableSemesters.map { SelectOption(it, it) },
-                                    { form.semester = it },
-                                    Modifier.fillMaxWidth().height(44.dp),
-                                    title = "Semester",
-                                )
-                            }
+                    rows += {
+                        FormField("Semester") {
+                            VSelect(
+                                form.semester,
+                                listOf(SelectOption("", "All semesters")) + semesterOptions.map { SelectOption(it, it) },
+                                { form.semester = it },
+                                Modifier.fillMaxWidth().height(44.dp),
+                                title = "Semester",
+                            )
                         }
                     }
                     FormGroup(rows = rows)
@@ -351,7 +350,10 @@ private fun ClassEditorContent(repo: ScheduleRepository, tracker: ScheduleCourse
                     frequency = form.frequency,
                 )
                 scope.launch {
-                    runSuspendCatching { if (event != null) repo.updateEvent(event.id, data) else repo.createEvent(data) }
+                    runSuspendCatching {
+                        if (event == null) repo.createEvent(data)
+                        else repo.updateEvent(event.id, data).also { saved -> tracker.classChanged(event, saved, events) }
+                    }
                         .onSuccess {
                             haptics.confirm()
                             exit()

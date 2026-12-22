@@ -46,7 +46,7 @@ class GroupCodeMergeTest {
         assertEquals(AttendanceStatus.Present, sessions.single { it.date == "2026-09-07" && it.startTime == "10:00" }.status)
         assertEquals(AttendanceStatus.Absent, sessions.single { it.date == "2026-09-08" && it.startTime == "12:00" }.status)
         assertTrue(sessions.any { it.isCustom == true && it.title == "Consultation" })
-        assertEquals(listOf(quiz), t.points.assessments)
+        assertEquals(listOf(quiz), t.points.assessments.map { it.copy(updatedAt = null) })
         assertTrue(t.settingsConfirmed)
         assertEquals(3, t.attendance.maxAbsencesAllowed)
         // Both kinds of class are generated for the whole semester under the one tracker.
