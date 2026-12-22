@@ -28,6 +28,7 @@ import {
   getTrackerOrCreateByKey,
   saveCourseTrackerToOfflineCache,
 } from './course-tracker-store';
+import { stampEdits } from './tracker-merge';
 
 export function useCourseTracker() {
   const queryClient = useQueryClient();
@@ -94,7 +95,7 @@ export function useCourseTracker() {
         queryClient.getQueryData<CourseTrackerData>(queryKeys.courseTrackers) ??
         getCourseTrackerFromOfflineCache() ??
         createEmptyTrackerData();
-      const next = mutator(prev);
+      const next = stampEdits(prev, mutator(prev));
       queryClient.setQueryData(queryKeys.courseTrackers, next);
       // Synchronous offline write
       saveCourseTrackerToOfflineCache(next);
@@ -171,8 +172,8 @@ export function useCourseTracker() {
   );
 
   const upsertTracker = useCallback(
-    (tracker: CourseTracker) => {
-      write((prev) => applyUpsertTracker(prev, tracker));
+    (tracker: CourseTracker, options?: { edited?: boolean }) => {
+      write((prev) => applyUpsertTracker(prev, tracker, options));
     },
     [write]
   );
@@ -207,6 +208,8 @@ export function useCourseTracker() {
               attendance: {
                 ...tracker.attendance,
                 sessions: deduplicateSessions([...(tracker.attendance?.sessions || []), session]),
+                // Adding a session back in a deleted slot is a wish to keep it.
+                removedSessionKeys: (tracker.attendance?.removedSessionKeys || []).filter((k) => k !== sessionSlotKey(session)),
               },
               updatedAt: new Date().toISOString(),
             },

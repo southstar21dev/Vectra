@@ -34,6 +34,8 @@ export const attendanceSessionSchema = z.object({
   status: attendanceStatusSchema,
   notes: z.string().optional(),
   isCustom: z.boolean().optional(),
+  /** ISO instant of the last status change, so a merge keeps the newer of two devices' marks. */
+  markedAt: z.string().optional(),
 });
 
 export type AttendanceSession = z.infer<typeof attendanceSessionSchema>;
@@ -71,6 +73,8 @@ export const assessmentItemSchema = z.object({
   isCompleted: z.boolean().optional(),
   date: z.string().nullable().optional(),
   notes: z.string().optional(),
+  /** ISO instant of the last change, so a merge keeps the newer of two devices' copies. */
+  updatedAt: z.string().optional(),
 });
 
 export type AssessmentItem = z.infer<typeof assessmentItemSchema>;
@@ -101,6 +105,8 @@ export const courseTrackerSchema = z.object({
      * (and a logged absence is not regenerated as unmarked).
      */
     removedSessionKeys: z.array(z.string()).default([]),
+    /** Slot key to the ISO instant it was last deleted or brought back, so a merge follows the later one. */
+    slotChangedAt: z.record(z.string(), z.string()).optional(),
   }),
   points: z.object({
     useWeightedCategories: z.boolean().default(false),
@@ -113,8 +119,12 @@ export const courseTrackerSchema = z.object({
      * course is left", not "how much of what I have logged".
      */
     totalPoints: z.number().min(1).max(10000).default(DEFAULT_COURSE_TOTAL_POINTS),
+    /** Deleted items' ids and when they went, so another device's copy doesn't bring them back. */
+    removedAssessments: z.record(z.string(), z.string()).optional(),
   }),
   updatedAt: z.string(),
+  /** ISO instant the limits, scale and point settings last changed; they merge apart from marks and items. */
+  rulesUpdatedAt: z.string().optional(),
 });
 
 export type CourseTracker = z.infer<typeof courseTrackerSchema>;
@@ -150,6 +160,12 @@ export function normalizeCourseKey(courseCodeOrName: string, semester?: string):
   return sem ? `${sanitized}_${sem}` : sanitized;
 }
 
+/**
+ * `updatedAt` of a tracker nobody has edited: older than any real one, so a
+ * blank course made by a tab that hasn't seen the cloud's copy never replaces it.
+ */
+export const NEVER_EDITED = '1970-01-01T00:00:00.000Z';
+
 export function createDefaultTracker(params: {
   courseName: string;
   courseCode?: string;
@@ -183,7 +199,7 @@ export function createDefaultTracker(params: {
       assessments: [],
       totalPoints: DEFAULT_COURSE_TOTAL_POINTS,
     },
-    updatedAt: new Date().toISOString(),
+    updatedAt: NEVER_EDITED,
   };
 }
 

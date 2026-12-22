@@ -24,10 +24,10 @@ import {
   getCourseTrackerOfflineCacheKey,
   saveCourseTrackerToOfflineCache,
   getCourseTrackerFromOfflineCache,
-  mergeTrackerData,
   applySetAttendanceStatus,
   applyUpsertTracker,
 } from './course-tracker-store';
+import { mergeTrackerData } from './tracker-merge';
 import type { StorageLike } from '@/lib/storage';
 import { resolveCourseKey } from './attendance-calc';
 import { createEmptyTrackerData, createDefaultTracker, sessionSlotKey, type CourseTracker } from './tracker-types';

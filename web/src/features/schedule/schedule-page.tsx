@@ -10,11 +10,12 @@ import { ScheduleItemEditor } from '@/features/schedule/schedule-item-editor';
 import { type ScheduleItem } from '@/features/schedule/schedule-conflicts';
 import type { StoredScheduleItem } from '@/features/schedule/schedule-items-store';
 import { encryptNeptunUrl, decryptNeptunUrl } from '@/lib/encryption';
-import { clearNeptunEvents } from '@/features/schedule/use-neptun-sync';
+import { CLEARED_NEPTUN_LINK, clearNeptunEvents } from '@/features/schedule/use-neptun-sync';
 import { isExamEvent } from '@/features/schedule/exam-detection';
 import { useDialogPresence } from '@/hooks/use-dialog-presence';
 
 import { useAuth } from '@/features/auth/use-auth';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Reveal } from '@/components/ui/reveal';
 import { OfflineBanner } from '@/components/ui/offline-banner';
@@ -91,13 +92,16 @@ export function SchedulePage() {
   const openCourseTracker = courseTracker.openWith;
   const [savedNeptunUrl, setSavedNeptunUrl] = useState<string>('');
 
+  // The app keeps the link sealed, so its classes no longer reach the web.
+  const linkedInApp = !!profile?.neptun_link_e2e;
+
   const handleSaveNeptunUrl = async (url: string) => {
     const trimmed = url.trim();
     if (!trimmed) {
       setSavedNeptunUrl('');
       try {
         await clearNeptunEvents();
-        await updateProfile({ neptun_ics_url: null, neptun_last_sync: null });
+        await updateProfile(CLEARED_NEPTUN_LINK);
       } catch (err) {
         console.warn('Failed to clear Neptun URL from profile:', err);
       }
@@ -214,25 +218,29 @@ export function SchedulePage() {
   const navbarConfig = useMemo<NavbarActionConfig>(() => ({
     icon: RiAddLine,
     actions: [
-      { id: 'sync', label: 'Sync Neptun', icon: RiUploadLine, variant: 'blue', onClick: () => setShowImport(true) },
+      ...(linkedInApp
+        ? []
+        : [{ id: 'sync', label: 'Sync Neptun', icon: RiUploadLine, variant: 'blue' as const, onClick: () => setShowImport(true) }]),
       { id: 'add-task', label: 'Add task', icon: RiTaskLine, variant: 'gray', onClick: () => openNewItem('task') },
       { id: 'add-shift', label: 'Add work shift', icon: RiBriefcaseLine, variant: 'gray', onClick: () => openNewItem('shift') },
       { id: 'add-class', label: 'Add class', icon: RiAddLine, variant: 'primary', onClick: openNewClass },
     ],
-  }), [openNewClass, openNewItem]);
+  }), [openNewClass, openNewItem, linkedInApp]);
   useSetNavbarActions(navbarConfig);
 
   const actionButtons = (
     <div className="flex shrink-0 items-center gap-1.5">
-      <Button
-        onClick={() => setShowImport(true)}
-        title="Sync your Neptun calendar subscription link"
-        variant="ghost"
-        className="justify-center whitespace-nowrap h-9 px-3 text-xs font-bold rounded-full text-secondary hover:text-primary hover:bg-surface-overlay transition-[color,background-color,transform] active:scale-95"
-      >
-        <RiUploadLine className="w-3.5 h-3.5 shrink-0" />
-        <span className="ml-1.5">Sync</span>
-      </Button>
+      {!linkedInApp && (
+        <Button
+          onClick={() => setShowImport(true)}
+          title="Sync your Neptun calendar subscription link"
+          variant="ghost"
+          className="justify-center whitespace-nowrap h-9 px-3 text-xs font-bold rounded-full text-secondary hover:text-primary hover:bg-surface-overlay transition-[color,background-color,transform] active:scale-95"
+        >
+          <RiUploadLine className="w-3.5 h-3.5 shrink-0" />
+          <span className="ml-1.5">Sync</span>
+        </Button>
+      )}
 
       <div className="relative">
         <Button
@@ -266,6 +274,16 @@ export function SchedulePage() {
         <OfflineBanner message={itemSyncError || 'Schedule item changes are waiting to sync.'} />
       )}
 
+      {linkedInApp && !isLoading && (
+        <Alert className="mt-4">
+          <AlertTitle>Your Neptun classes are in the Vectra app</AlertTitle>
+          <AlertDescription>
+            The app keeps your calendar link encrypted on your devices, so the web can't load it. Classes you add yourself
+            still show here.
+          </AlertDescription>
+        </Alert>
+      )}
+
       {isLoading ? (
         <ScheduleSkeleton />
       ) : events.length === 0 && items.length === 0 ? (
@@ -296,7 +314,9 @@ export function SchedulePage() {
               No classes scheduled
             </h3>
             <p className="text-xs sm:text-sm text-secondary leading-relaxed font-medium">
-              Import your Neptun calendar (.ics file or subscription URL) to automatically view and categorize your classes across all semesters.
+              {linkedInApp
+                ? 'Add a class, a work shift or a task to see it here.'
+                : 'Import your Neptun calendar (.ics file or subscription URL) to automatically view and categorize your classes across all semesters.'}
             </p>
           </div>
 

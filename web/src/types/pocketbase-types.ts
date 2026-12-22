@@ -243,13 +243,16 @@ export type UsersRecord<Tappearance = unknown, Tpreferences = unknown> = {
 	id: string
 	legacy_id?: string
 	name?: string
+	moodle_link_e2e?: string
 	neptun_ics_url?: string
 	neptun_last_sync?: IsoDateString
+	neptun_link_e2e?: string
 	password: string
 	preferences?: null | Tpreferences
 	tokenKey: string
 	updated: IsoAutoDateString
 	updated_at?: IsoDateString
+	vault_key_id?: string
 	verified?: boolean
 }
 

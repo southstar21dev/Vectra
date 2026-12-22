@@ -66,36 +66,6 @@ export function getCourseTrackerFromOfflineCache(
   return trackerCache.read(userId);
 }
 
-function trackerUpdatedAtMs(tracker: CourseTracker): number {
-  const ts = tracker.updatedAt ? Date.parse(tracker.updatedAt) : NaN;
-  return Number.isFinite(ts) ? ts : 0;
-}
-
-/**
- * Resolves local-vs-cloud tracker data by keeping the newest version of each
- * tracker (by `updatedAt`). Trackers present on only one side are kept as-is.
- *
- * The cloud row is the cross-device source of truth, but it can lag behind a
- * just-applied local optimistic update while the cloud save is still in flight
- * (check-in → event → refetch happens before the mutation's upsert lands).
- * Without this, a stale cloud snapshot reverts the check-in and clobbers the
- * offline cache, so the Course Hub modal keeps showing the old status.
- */
-export function mergeTrackerData(local: CourseTrackerData, cloud: CourseTrackerData): CourseTrackerData {
-  const trackers: Record<string, CourseTracker> = { ...cloud.trackers };
-  for (const [key, localTracker] of Object.entries(local.trackers)) {
-    const cloudTracker = trackers[key];
-    if (!cloudTracker) {
-      trackers[key] = localTracker;
-      continue;
-    }
-    if (trackerUpdatedAtMs(localTracker) >= trackerUpdatedAtMs(cloudTracker)) {
-      trackers[key] = localTracker;
-    }
-  }
-  return { version: 1, trackers };
-}
-
 // ---------------------------------------------------------------------------
 // Pure tracker-store layer
 //
@@ -298,8 +268,16 @@ export function applySetAttendanceStatus(
   };
 }
 
-/** Pure: upsert a full tracker under its canonical key (healing legacy keys). */
-export function applyUpsertTracker(data: CourseTrackerData, tracker: CourseTracker): CourseTrackerData {
+/**
+ * Pure: upsert a full tracker under its canonical key (healing legacy keys).
+ * `edited: false` is for sessions generated from the timetable: the student
+ * changed nothing, so the tracker must not look newer than another device's.
+ */
+export function applyUpsertTracker(
+  data: CourseTrackerData,
+  tracker: CourseTracker,
+  { edited = true }: { edited?: boolean } = {}
+): CourseTrackerData {
   const canonicalKey = resolveCourseKey({
     courseCode: tracker.courseCode,
     courseName: tracker.courseName,
@@ -312,7 +290,7 @@ export function applyUpsertTracker(data: CourseTrackerData, tracker: CourseTrack
       ...tracker.attendance,
       sessions: deduplicateSessions(tracker.attendance?.sessions || []),
     },
-    updatedAt: new Date().toISOString(),
+    updatedAt: edited ? new Date().toISOString() : tracker.updatedAt,
   };
   return {
     ...data,

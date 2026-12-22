@@ -140,13 +140,10 @@ export function CourseTrackerModal({
         nextSignature !== lastReconciled.current
       ) {
         lastReconciled.current = nextSignature;
-        upsertTracker({
-          ...tracker,
-          attendance: {
-            ...tracker.attendance,
-            sessions: generated,
-          },
-        });
+        upsertTracker(
+          { ...tracker, attendance: { ...tracker.attendance, sessions: generated } },
+          { edited: false }
+        );
       }
     }
   }, [isLoading, tracker, courseName, courseCode, semester, dayOfWeek, startTime, endTime, eventType, scheduleEvents, upsertTracker]);

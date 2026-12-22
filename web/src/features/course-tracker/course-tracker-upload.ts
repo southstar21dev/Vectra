@@ -8,7 +8,8 @@ import {
   noteHeldBackWrite,
   takeHeldBackWrite,
 } from './course-tracker-sync';
-import { mergeTrackerData, saveCourseTrackerToOfflineCache } from './course-tracker-store';
+import { saveCourseTrackerToOfflineCache } from './course-tracker-store';
+import { mergeTrackerData } from './tracker-merge';
 
 /** Thrown when the cloud row exists but cannot be decrypted or parsed. */
 export class UnreadableCloudTrackerError extends Error {
@@ -39,7 +40,7 @@ export type TrackerUploadResult = 'uploaded' | 'held-back';
  * The single cloud write path for the tracker blob. The row is one whole
  * document, so a blind upload is last-writer-wins across devices; instead each
  * upload re-reads the cloud copy inside the serialised save queue and merges it
- * (newest `updatedAt` per tracker) before writing. While the cloud copy has not
+ * (see tracker-merge.ts) before writing. While the cloud copy has not
  * been read on this device the write is held back for the next successful read.
  *
  * `dropKeys` names trackers the caller deliberately removed; they are dropped

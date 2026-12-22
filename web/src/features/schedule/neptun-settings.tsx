@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useClearAllScheduleEvents } from './use-schedule';
-import { useNeptunSync, checkSyncRateLimit, MAX_SYNCS_PER_HOUR, clearNeptunEvents } from './use-neptun-sync';
+import { useNeptunSync, checkSyncRateLimit, MAX_SYNCS_PER_HOUR, CLEARED_NEPTUN_LINK, clearNeptunEvents } from './use-neptun-sync';
 import { toast } from 'sonner';
 
 import { useAuth } from '@/features/auth/use-auth';
@@ -45,6 +45,8 @@ export function NeptunSettings() {
     const id = setInterval(() => setNowTick(Date.now()), 30000);
     return () => clearInterval(id);
   }, []);
+  // Linked in the app: sealed for its devices, so the web can only remove it.
+  const linkedInApp = !!profile?.neptun_link_e2e;
   const counterText = getSyncCounterText(lastSyncMs ? String(lastSyncMs) : null);
 
   // Load saved state on mount & profile sync
@@ -72,15 +74,16 @@ export function NeptunSettings() {
   }, [profile]);
 
   const handleClearUrl = async () => {
-    setSavedUrl('');
-    setUrlInput('');
-    toast.success('Neptun link removed');
     try {
       // Remove the synced calendar from the DB and clear the profile link.
       await clearNeptunEvents();
-      await updateProfile({ neptun_ics_url: null, neptun_last_sync: null });
+      await updateProfile(CLEARED_NEPTUN_LINK);
+      setSavedUrl('');
+      setUrlInput('');
+      toast.success('Neptun link removed');
     } catch (e) {
       console.warn('Failed to clear Neptun data from profile:', e);
+      toast.error('Could not remove the Neptun link', { description: 'Check your connection and try again.' });
     }
   };
 
@@ -91,7 +94,7 @@ export function NeptunSettings() {
       await clearAll.mutateAsync();
       setSavedUrl('');
       setUrlInput('');
-      await updateProfile({ neptun_ics_url: null, neptun_last_sync: null });
+      await updateProfile(CLEARED_NEPTUN_LINK);
       toast.success('All classes cleared');
     } catch (e) {
       toast.error('Could not clear your classes', { description: e instanceof Error ? e.message : undefined });
@@ -147,7 +150,7 @@ export function NeptunSettings() {
       title="Neptun"
       tilt="left"
     >
-      <SettingsRow
+      {!linkedInApp && <SettingsRow
         icon={RiTimeLine}
         iconClass="bg-tint-blue text-tint-blue"
         title="Last sync"
@@ -188,14 +191,14 @@ export function NeptunSettings() {
             </Button>
           ) : undefined
         }
-      />
+      />}
 
-      {savedUrl ? (
+      {savedUrl || linkedInApp ? (
         <SettingsRow
           icon={LinkIcon}
           iconClass="bg-tint-emerald text-tint-emerald"
           title="Calendar link"
-          subtitle="Connected · stored encrypted"
+          subtitle={linkedInApp ? 'Linked in the Vectra app, which shows your classes' : 'Connected, stored encrypted'}
           control={
             <Button
               onClick={handleClearUrl}

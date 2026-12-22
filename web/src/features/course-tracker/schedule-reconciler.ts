@@ -14,9 +14,9 @@ import {
   commitTracker,
   findTrackerInStore,
   getCourseTrackerFromOfflineCache,
-  mergeTrackerData,
   saveCourseTrackerToOfflineCache,
 } from './course-tracker-store';
+import { mergeTrackerData, stampTracker } from './tracker-merge';
 
 /**
  * Automatically populates course attendance sessions for all courses
@@ -192,7 +192,7 @@ export async function syncCourseTrackersFromScheduleEvents(
         nextTrackers = commitTracker(
           nextTrackers,
           key,
-          { ...merged, updatedAt: new Date().toISOString() },
+          stampTracker(existingTracker, { ...merged, updatedAt: new Date().toISOString() }),
           found.legacyKey
         );
       }

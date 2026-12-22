@@ -16,6 +16,12 @@ export const ONE_HOUR_MS = 60 * 60 * 1000;
 
 export type SyncStatus = 'idle' | 'syncing' | 'success' | 'error';
 
+/**
+ * The profile fields that take the Neptun link away. `neptun_link_e2e` is the
+ * app's end-to-end encrypted copy: the web can't read it, but can remove it.
+ */
+export const CLEARED_NEPTUN_LINK = { neptun_ics_url: null, neptun_link_e2e: '', neptun_last_sync: null };
+
 /** One clean, DB-shaped Neptun event (sensitive fields still plaintext here). */
 export interface NeptunSyncEvent {
   course_name: string;
