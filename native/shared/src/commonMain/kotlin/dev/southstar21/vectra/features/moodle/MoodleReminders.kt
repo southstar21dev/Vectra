@@ -43,6 +43,11 @@ internal fun planDeadlineReminders(snapshot: MoodleSnapshot?, events: List<Sched
         .sortedBy { it.atMs }
 }
 
+/** Whether any open deadline is still to come, however far off, while Moodle notifications are on. */
+internal fun hasDeadlinesAhead(snapshot: MoodleSnapshot?, nowMs: Long): Boolean =
+    snapshot != null && snapshot.notify && MoodleFeature.Deadlines in snapshot.features &&
+        snapshot.deadlines.any { it.open && it.dueAt * 1000 > nowMs }
+
 private const val DayMs = 24 * 60 * 60 * 1000L
 private const val TwoHoursMs = 2 * 60 * 60 * 1000L
 private const val HorizonMs = 7 * DayMs

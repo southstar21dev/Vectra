@@ -167,6 +167,11 @@ class AuthRepository internal constructor(
         store.updateRecord(record)
     }
 
+    /** Reads the profile from the server again, for a change made on another device. */
+    suspend fun refreshProfile() {
+        store.updateRecord(pb.collection("users").getOne(requireSession().userId))
+    }
+
     /**
      * Sets one key of the profile's `preferences`, merged into the server's current copy: this
      * device's cached profile may predate another device's change to a different key, and writing

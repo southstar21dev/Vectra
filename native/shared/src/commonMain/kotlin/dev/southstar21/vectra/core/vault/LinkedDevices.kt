@@ -6,6 +6,7 @@ import dev.southstar21.vectra.core.data.KeyValueStore
 import dev.southstar21.vectra.core.data.UserKeys
 import dev.southstar21.vectra.core.network.PocketBaseClient
 import dev.southstar21.vectra.core.network.PocketBaseException
+import dev.southstar21.vectra.core.network.RecordService
 import dev.southstar21.vectra.core.network.pbString
 import dev.southstar21.vectra.core.network.string
 import dev.southstar21.vectra.core.platform.DeviceLinking
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -80,9 +82,12 @@ internal class LinkedDevices(
             } else {
                 records.update(stored.id, JsonObject(mapOf("last_seen" to JsonPrimitive(Instant.fromEpochMilliseconds(nowMs()).toString()))))
                 kv.set(key(uid), "${stored.id}|${nowMs()}")
+                // The server drops a push address by itself (a dead token, a password change), so it is
+                // sent again with every stamp rather than only when it changes here.
+                kv.set(pushKey(uid), "")
             }
         } catch (e: PocketBaseException) {
-            if (e.status != 404 || !isGone(uid, stored.id)) return true
+            if (e.status != 404 || !isGone(auth, records, uid, stored.id)) return true
             if (stored.carried) {
                 // Removed while this device was signed out: the new sign-in makes it a new device,
                 // without the account's key, rather than signing it straight out again.
@@ -98,16 +103,6 @@ internal class LinkedDevices(
         }
         true
     }
-
-    /**
-     * A 404 alone does not prove the row is gone: a proxy answers 404 during a deploy, and a session
-     * the server no longer accepts is served as a guest, which cannot see the row either. It is gone
-     * when the session still refreshes and the account's own list of devices lacks it.
-     */
-    private suspend fun isGone(uid: String, id: String): Boolean = runSuspendCatching {
-        auth.refreshToken() != null &&
-            records.getFullList(filter = "user = ${pbString(uid)}").none { it.string("id") == id }
-    }.getOrDefault(false)
 
     private suspend fun register(uid: String) {
         val record = records.create(
@@ -165,6 +160,7 @@ internal class LinkedDevices(
         if (!push.isConfigured) return
         val uid = auth.currentProfile()?.id?.ifEmpty { null } ?: return
         val id = kv.get(key(uid))?.let { parseStored(it) }?.id ?: return
+        push.start()
         val token = push.token() ?: return
         val sent = "$id|${token.kind}|${token.topic.orEmpty()}|${token.token}"
         if (kv.get(pushKey(uid)) == sent) return
@@ -192,6 +188,20 @@ internal class LinkedDevices(
         _devices.value = _devices.value?.filterNot { it.id == id }
     }
 
+    /**
+     * Ends another device's session at once, for a sign-in that wasn't the user's. The server ends
+     * every session of the account with it and answers with a new one for this device; the user's
+     * other devices ask to sign in again and keep their data.
+     */
+    suspend fun signOutNow(id: String) {
+        val res = pb.send("/api/vectra/devices/$id/sign-out", HttpMethod.Post, buildJsonObject {}) as? JsonObject
+        val token = res?.string("token") ?: error("No new session")
+        auth.adoptSession(token, res["record"] as? JsonObject ?: error("No new session"))
+        // The server forgot every push address along with the sessions.
+        auth.currentProfile()?.id?.let { kv.set(pushKey(it), "") }
+        _devices.value = _devices.value?.filterNot { it.id == id }
+    }
+
     /** An explicit sign-out takes this device off the list; signing in again adds it back. */
     override suspend fun beforeSignOut() {
         val uid = auth.currentProfile()?.id?.ifEmpty { null } ?: return
@@ -201,6 +211,8 @@ internal class LinkedDevices(
 
     override suspend fun onSessionCleared() {
         _devices.value = null
+        // On the device itself: signed out offline, the row stays and the server would keep sending here.
+        push.stop()
     }
 
     /**
@@ -240,3 +252,22 @@ private fun parseStored(value: String): StoredDevice? {
 
 private fun parseStamp(stamp: String): Instant? =
     runCatching { Instant.parse(stamp) }.getOrNull() ?: runCatching { Instant.parse(stamp.replace(' ', 'T')) }.getOrNull()
+
+/**
+ * A 404 alone does not prove the row is gone: a proxy answers 404 during a deploy, and a session
+ * the server no longer accepts is served as a guest, which cannot see the row either. It is gone
+ * when the session still refreshes and the account's own list of devices lacks it.
+ */
+private suspend fun isGone(auth: AuthRepository, records: RecordService, uid: String, id: String): Boolean = runSuspendCatching {
+    auth.refreshToken() != null &&
+        records.getFullList(filter = "user = ${pbString(uid)}").none { it.string("id") == id }
+}.getOrDefault(false)
+
+/**
+ * Whether no other device can hand over the account's links, so signing out here loses them. The
+ * last list seen counts when the server can't be asked; without one, it counts as the only one.
+ */
+internal suspend fun LinkedDevices.isLastLinked(): Boolean {
+    val list = withTimeoutOrNull(4_000) { runSuspendCatching { refresh() }.getOrNull() } ?: devices.value.orEmpty()
+    return list.none { !it.isThis && !it.needsLink }
+}

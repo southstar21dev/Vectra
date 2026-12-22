@@ -25,14 +25,9 @@ struct VectraIOSApp: App {
     }
 }
 
-/// APNs registration: the device token goes to the shared code, which stores it on this device's
+/// APNs registration, which the shared code starts while signed in (IosPush): the device token goes to the shared code, which stores it on this device's
 /// row so the server can tell it about new sign-ins on the account.
 final class PushDelegate: NSObject, UIApplicationDelegate {
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        application.registerForRemoteNotifications()
-        return true
-    }
-
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
         IosPush.shared.setToken(hex: hex, sandbox: Self.usesSandbox)

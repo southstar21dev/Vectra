@@ -18,8 +18,10 @@ import dev.southstar21.vectra.navigation.DeepLinks
 import dev.southstar21.vectra.navigation.LinkSheet
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
@@ -32,6 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -90,17 +93,26 @@ private class DevicesServer {
                     if (req.method == HttpMethod.Patch) row += body(req)
                     json(JsonObject(row).toString())
                 }
-                path.startsWith("/api/vectra/devices/") && path.endsWith("/push") -> {
-                    pushCalls += path.removePrefix("/api/vectra/devices/").removeSuffix("/push") to body(req)
-                    respond("", HttpStatusCode.NoContent)
-                }
+                path.startsWith("/api/vectra/devices/") -> route(this, req)
                 else -> error("unexpected ${req.method} $path")
             }
         }
     }
+
+    private fun route(on: MockRequestHandleScope, req: HttpRequestData): HttpResponseData {
+        val (id, action) = req.url.encodedPath.removePrefix("/api/vectra/devices/").split('/')
+        if (action == "sign-out") {
+            rows.remove(id)
+            return on.json("""{"token":"tok-after","record":{"id":"$Uid"}}""")
+        }
+        pushCalls += id to body(req)
+        return on.respond("", HttpStatusCode.NoContent)
+    }
 }
 
 private class FakePush(var current: PushToken?) : PushRegistrar {
+    var stopped = false
+    override fun stop() { stopped = true }
     override val isConfigured = true
     override suspend fun token(): PushToken? = current
 }
@@ -230,6 +242,44 @@ class LinkedDevicesTest {
             assertEquals(listOf("one", "two"), server.pushCalls.map { (it.second["token"] as JsonPrimitive).content })
             assertNull(server.pushCalls.last().second["topic"])
         }
+    }
+
+    @Test fun signingAnotherDeviceOutKeepsThisOneSignedInAndSendsItsPushTokenAgain() {
+        val push = FakePush(PushToken("abc", "fcm"))
+        withDevicesAndAuth(push) { server, devices, auth ->
+            devices.checkIn()
+            devices.syncPush()
+            server.rows["stolen"] = mutableMapOf("id" to JsonPrimitive("stolen"), "name" to JsonPrimitive("Unknown"))
+            devices.signOutNow("stolen")
+            assertFalse("stolen" in server.rows)
+            assertEquals("tok-after", auth.session.value?.token)
+            // Ending the sessions made the server forget every push address.
+            devices.syncPush()
+            assertEquals(2, server.pushCalls.size)
+        }
+    }
+
+    @Test fun signingOutStopsPushesOnTheDeviceItself() {
+        val push = FakePush(null)
+        withDevices(push) { _, devices ->
+            // No server involved: signed out offline, this is all that keeps the pushes away.
+            devices.onSessionCleared()
+            assertTrue(push.stopped)
+        }
+    }
+
+    @Test fun onlyALinkedDeviceCountsAsOneThatCanHandTheLinksOver() = withDevices(FakePush(null)) { server, devices ->
+        // Real time: the test clock would skip straight to the lookup's timeout.
+        withContext(Dispatchers.Default) { lastLinked(server, devices) }
+    }
+
+    private suspend fun lastLinked(server: DevicesServer, devices: LinkedDevices) {
+        devices.checkIn()
+        assertTrue(devices.isLastLinked())
+        server.rows["new"] = mutableMapOf("id" to JsonPrimitive("new"), "needs_link" to JsonPrimitive(true))
+        assertTrue(devices.isLastLinked())
+        server.rows["old"] = mutableMapOf("id" to JsonPrimitive("old"))
+        assertFalse(devices.isLastLinked())
     }
 }
 

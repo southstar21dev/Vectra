@@ -92,8 +92,11 @@ class AndroidNotifier(private val context: Context, private val smallIcon: Int, 
             .addAction(0, "Wasn't me", openApp("$url${sep}signout=1", code + 2))
             .build()
         @Suppress("MissingPermission")
-        NotificationManagerCompat.from(context).notify("new_device_$deviceId", 0, n)
+        NotificationManagerCompat.from(context).notify(newSignInTag(deviceId), 0, n)
     }
+
+    // Its action buttons, unlike a tap on the notification itself, leave it in the shade.
+    override fun clearNewSignIn(deviceId: String) = NotificationManagerCompat.from(context).cancel(newSignInTag(deviceId), 0)
 
     // ---- reminders --------------------------------------------------------------
 
@@ -126,7 +129,7 @@ class AndroidNotifier(private val context: Context, private val smallIcon: Int, 
 
     /** [refresh] > 0 re-posts an already shown commute reminder with fresh departures, quietly. */
     internal fun setAlarm(n: ScheduledNotification, refresh: Int = 0, atMs: Long = n.atMs) {
-        val intent = alarmIntent(n.id, refresh > 0)
+        val intent = alarmIntent(context, n.id, refresh > 0)
             .putExtra(EXTRA_PAYLOAD, VectraJson.encodeToString(ScheduledNotification.serializer(), n))
             .putExtra(ReminderReceiver.EXTRA_REFRESH, refresh)
         val pending = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -139,19 +142,11 @@ class AndroidNotifier(private val context: Context, private val smallIcon: Int, 
     }
 
     internal fun cancelAlarm(id: String, refresh: Boolean = false) {
-        PendingIntent.getBroadcast(context, 0, alarmIntent(id, refresh), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE)?.let {
+        PendingIntent.getBroadcast(context, 0, alarmIntent(context, id, refresh), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE)?.let {
             alarms.cancel(it)
             it.cancel()
         }
     }
-
-    /**
-     * One intent per id: the data URI makes them distinct PendingIntents. The per-minute [refresh] of a
-     * shown reminder has its own identity, so a replan that cancels the reminder's alarm keeps it.
-     */
-    private fun alarmIntent(id: String, refresh: Boolean = false) = Intent(context, ReminderReceiver::class.java)
-        .setAction(ReminderReceiver.ACTION_FIRE)
-        .setData(Uri.parse("vectra-reminder://${if (refresh) "refresh" else "fire"}/${Uri.encode(id)}"))
 
     /**
      * Posts a fired reminder. Each channel keeps one notification that the next replaces, so the
@@ -215,3 +210,13 @@ class AndroidNotifier(private val context: Context, private val smallIcon: Int, 
         private const val KEY_IDS = "scheduled_ids"
     }
 }
+
+private fun newSignInTag(deviceId: String) = "new_device_$deviceId"
+
+/**
+ * One intent per id: the data URI makes them distinct PendingIntents. The per-minute [refresh] of a
+ * shown reminder has its own identity, so a replan that cancels the reminder's alarm keeps it.
+ */
+private fun alarmIntent(context: Context, id: String, refresh: Boolean = false) = Intent(context, ReminderReceiver::class.java)
+    .setAction(ReminderReceiver.ACTION_FIRE)
+    .setData(Uri.parse("vectra-reminder://${if (refresh) "refresh" else "fire"}/${Uri.encode(id)}"))

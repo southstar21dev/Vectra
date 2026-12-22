@@ -13,18 +13,22 @@ import kotlin.time.Clock
 /** How long a pairing code works; the server deletes the record after the same time. */
 internal const val PairingLifetimeMs = 2 * 60 * 1000L
 
-/** What a pairing QR code holds. */
-internal data class PairingCode(val pairingId: String, val userId: String, val publicKey: String) {
-    fun encode(): String = "$Prefix$pairingId:$userId:$publicKey"
+/**
+ * What a pairing QR code holds. [secret] is random and only ever on the screen: the answer is sealed
+ * with it as well, so it can only come from a device that saw the code, not from the server or
+ * someone holding the account's session.
+ */
+internal data class PairingCode(val pairingId: String, val userId: String, val publicKey: String, val secret: String) {
+    fun encode(): String = "$Prefix$pairingId:$userId:$publicKey:$secret"
 
     companion object {
-        private const val Prefix = "vectra:pair:1:"
+        private const val Prefix = "vectra:pair:2:"
 
         fun parse(text: String): PairingCode? {
             if (!text.startsWith(Prefix)) return null
             val parts = text.removePrefix(Prefix).split(':')
-            if (parts.size != 3 || parts.any { it.isBlank() }) return null
-            return PairingCode(parts[0], parts[1], parts[2])
+            if (parts.size != 4 || parts.any { it.isBlank() }) return null
+            return PairingCode(parts[0], parts[1], parts[2], parts[3])
         }
     }
 }
@@ -36,9 +40,10 @@ internal class PairingException(val problem: PairingProblem) : IllegalStateExcep
 
 /**
  * Moves the vault key to a new device. The new device shows a code with a throwaway public key;
- * a linked device scans it, derives a shared AES key (ECDH P-256, HKDF) and drops the vault key,
- * sealed with it, into a short-lived `device_pairings` record. The public key travels by camera,
- * not through the server, so the server can only pass along what it cannot read.
+ * a linked device scans it, derives a shared AES key (ECDH P-256 and the code's secret, HKDF) and
+ * drops the vault key, sealed with it, into a short-lived `device_pairings` record. The public key
+ * and the secret travel by camera, not through the server, so the server can only pass along what
+ * it cannot read, and cannot make up an answer of its own.
  */
 internal class Pairing(
     private val pb: PocketBaseClient,
@@ -65,32 +70,38 @@ internal class Pairing(
             ),
         )
         val id = record.string("id") ?: error("Pairing was not created")
-        return Offer(PairingCode(id, uid, mine.publicKey), nowMs() + PairingLifetimeMs, mine)
+        return Offer(PairingCode(id, uid, mine.publicKey, b64(VaultCrypto.newKey())), nowMs() + PairingLifetimeMs, mine)
     }
 
     /**
      * New device: waits for a linked device to answer [offer]. True once the vault key is in;
-     * false when the code ran out first.
+     * false when the code ran out first. A lost connection is waited out for as long as the code lasts.
      */
     suspend fun await(offer: Offer, pollMs: Long = 2000): Boolean {
         while (nowMs() < offer.expiresAtMs) {
-            val record = try {
-                records.getOne(offer.code.pairingId)
-            } catch (e: PocketBaseException) {
-                if (e.status == 404) return false else null
+            val answer = runSuspendCatching { records.getOne(offer.code.pairingId) }.getOrElse { e ->
+                if ((e as? PocketBaseException)?.status == 404) return false else null
             }
-            val sealed = record?.string("sealed")
-            val theirs = record?.string("sender_pub")
-            if (sealed != null && theirs != null) {
-                val shared = VaultCrypto.pairKey(offer.mine, theirs, offer.code.pairingId)
-                val key = VaultCrypto.open(shared, sealed, aad(offer.code))?.let(::unb64)
+            val key = answer?.let { read(offer, it) }
+            // Not deleted before the key is in: checking it needs the network again.
+            val adopted = key?.let { k -> runSuspendCatching { vault.adopt(k) }.getOrNull() }
+            if (adopted != null) {
                 runSuspendCatching { records.delete(offer.code.pairingId) }
-                return key != null && vault.adopt(key)
+                return adopted
             }
             delay(pollMs)
         }
         runSuspendCatching { records.delete(offer.code.pairingId) }
         return false
+    }
+
+    /** The vault key in an answered pairing, or null while there is none or when it isn't for this code. */
+    private suspend fun read(offer: Offer, record: JsonObject): ByteArray? {
+        val sealed = record.string("sealed") ?: return null
+        val theirs = record.string("sender_pub") ?: return null
+        return runSuspendCatching {
+            VaultCrypto.open(VaultCrypto.pairKey(offer.mine, theirs, offer.code), sealed, aad(offer.code))?.let(::unb64)
+        }.getOrNull()
     }
 
     /** Cancels a code no one scanned. */
@@ -114,9 +125,9 @@ internal class Pairing(
 
     /** Linked device: seals the vault key to the new device and sends it. */
     suspend fun send(request: Request) {
-        val key = vault.key() ?: fail(PairingProblem.NotLinked)
+        val key = vault.keyToShare() ?: fail(PairingProblem.NotLinked)
         val mine = VaultCrypto.ephemeral()
-        val shared = VaultCrypto.pairKey(mine, request.code.publicKey, request.code.pairingId)
+        val shared = VaultCrypto.pairKey(mine, request.code.publicKey, request.code)
         val sealed = VaultCrypto.seal(shared, b64(key), aad(request.code))
         expiredWhenGone {
             records.update(

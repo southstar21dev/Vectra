@@ -372,7 +372,8 @@ private fun LinkDeviceSheet(graph: AppGraph, navigator: AppNavigator, target: Li
                 runSuspendCatching { graph.linkedDevices.refresh() }
                 finish()
             } catch (e: PairingException) {
-                toaster.error(if (e.problem == PairingProblem.Expired) "That code has expired" else "Couldn't link it", "Scan a new code on the new device.")
+                if (e.problem == PairingProblem.NotLinked) toaster.error("This device isn't linked any more", "Your links were set up again on another device. Link this one from there.")
+                else toaster.error(if (e.problem == PairingProblem.Expired) "That code has expired" else "Couldn't link it", "Scan a new code on the new device.")
                 finish()
             } catch (_: Throwable) {
                 toaster.error("Couldn't link it", "Check your connection and try again.")
@@ -413,6 +414,7 @@ private fun LinkDeviceSheet(graph: AppGraph, navigator: AppNavigator, target: Li
         when (target) {
             is LinkSheet.NewDevice -> {
                 dismissNewDevice(graph, target.deviceId)
+                graph.notifier.clearNewSignIn(target.deviceId)
                 runSuspendCatching { graph.linkedDevices.refresh() }
                 when {
                     // A stale or crafted link about this very device: nothing to link or sign out here.
@@ -488,7 +490,7 @@ private fun LinkDeviceSheet(graph: AppGraph, navigator: AppNavigator, target: Li
     ProblemDialog(problem, onOpenSettings = { graph.launcher.openAppSettings() }) { problem = null }
     SignOutDialog(signingOut, onDismiss = { signingOut = null }) { d ->
         scope.launch {
-            runSuspendCatching { graph.linkedDevices.remove(d.id) }
+            runSuspendCatching { graph.linkedDevices.signOutNow(d.id) }
                 .onSuccess { toaster.success("${d.name} is signed out", "If you didn't sign in there, change your password too.") }
                 .onFailure { toaster.error("Couldn't sign out ${d.name}", "Check your connection and try again.") }
             signingOut = null
@@ -535,7 +537,7 @@ private fun SignOutDialog(device: LinkedDevice?, onDismiss: () -> Unit, onConfir
     VDialog(device != null, onDismiss, onExited = { shown = null }) {
         DialogHeader {
             DialogTitle("Sign out ${d.name}?")
-            DialogDescription("It's signed out of Vectra and removed from your devices. If you didn't sign in there, change your password too.")
+            DialogDescription("This ends every session, so your other devices will ask you to sign in again too. This one stays signed in. If you didn't sign in there, change your password as well.")
         }
         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             VButton("Cancel", onDismiss, variant = ButtonVariant.Ghost)

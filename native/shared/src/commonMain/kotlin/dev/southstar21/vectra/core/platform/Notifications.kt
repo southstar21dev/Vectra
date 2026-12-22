@@ -12,6 +12,9 @@ interface Notifier {
     /** Returns false when the system refused to show it. */
     fun show(title: String, body: String, url: String? = null, tag: String? = null): Boolean
 
+    /** Takes the "new sign-in" notification about [deviceId] away once it has been acted on. */
+    fun clearNewSignIn(deviceId: String) {}
+
     /**
      * Whether the app gets to run when a scheduled notification fires (Android), so a
      * [ScheduledNotification.departures] query can be answered with live times then. Where it
@@ -77,6 +80,12 @@ interface PushRegistrar {
 
     /** The current token, or null when there is none (yet). */
     suspend fun token(): PushToken?
+
+    /** Registers with the system again after [stop]; does nothing while registered. */
+    fun start() {}
+
+    /** Signed out: pushes must stop reaching this device, also when the server can't be told. */
+    fun stop() {}
 
     /** Ticks whenever the system issues a new token, so it is sent to the server again. */
     val changes: Flow<Unit> get() = emptyFlow()

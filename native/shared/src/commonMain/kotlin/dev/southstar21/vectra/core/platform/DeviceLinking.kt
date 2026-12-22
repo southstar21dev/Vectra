@@ -28,6 +28,9 @@ interface DeviceLinking {
      * it is sent to, or null when the user closed it.
      */
     suspend fun browserSignIn(url: String, callbackScheme: String): String?
+
+    /** Forgets the sign-ins [browserSignIn] left in the app's own browser, so the next one starts signed out. */
+    suspend fun forgetBrowserSignIns() {}
 }
 
 /** For tests and previews. */

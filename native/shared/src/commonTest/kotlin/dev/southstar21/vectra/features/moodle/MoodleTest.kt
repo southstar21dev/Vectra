@@ -223,6 +223,8 @@ class MoodleRemindersTest {
             deadline(3, Now + 30 * Hour, open = false),
             deadline(4, Now + 10 * 24 * Hour),
         )
+        assertTrue(hasDeadlinesAhead(snap, Now))
+        assertFalse(hasDeadlinesAhead(snap, Now + 11 * 24 * Hour))
         // Only the 2 h reminder of the first is still ahead.
         assertEquals(listOf("moodle:1:2h"), planDeadlineReminders(snap, emptyList(), Now).map { it.id })
     }

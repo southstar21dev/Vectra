@@ -6,11 +6,17 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import platform.Foundation.NSBundle
+import platform.UIKit.UIApplication
+import platform.UIKit.registerForRemoteNotifications
+import platform.UIKit.unregisterForRemoteNotifications
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 import kotlin.concurrent.Volatile
 
 /**
- * APNs registration. The Swift app delegate registers at launch and hands the device token in
- * through [setToken]; until it does (or when registration fails, as in sideloaded builds without
+ * APNs registration. It starts once an account is signed in and ends with the session, on the
+ * device itself, so a phone signed out offline shows nothing more about the account. The Swift app
+ * delegate hands the device token in through [setToken]; until it does (or when registration fails, as in sideloaded builds without
  * the push entitlement) there is no token and the server sends nothing here.
  */
 object IosPush : PushRegistrar {
@@ -34,4 +40,18 @@ object IosPush : PushRegistrar {
     }
 
     override suspend fun token(): PushToken? = current
+
+    @Volatile private var registered = false
+
+    override fun start() {
+        if (registered) return
+        registered = true
+        dispatch_async(dispatch_get_main_queue()) { UIApplication.sharedApplication.registerForRemoteNotifications() }
+    }
+
+    override fun stop() {
+        registered = false
+        current = null
+        dispatch_async(dispatch_get_main_queue()) { UIApplication.sharedApplication.unregisterForRemoteNotifications() }
+    }
 }

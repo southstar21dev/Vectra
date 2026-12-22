@@ -59,6 +59,7 @@ private class Backends {
     var tokenValid = true
     var midterm = "8.00"
     var announcements = listOf(41L)
+    var forumDown = false
     val calls = SafeList<String>()
 
     /** While set, a fetch stops at the course list until it completes ([held] says one is waiting). */
@@ -105,7 +106,7 @@ private class Backends {
             """{"usergrades":[{"gradeitems":[{"id":21,"itemname":"Midterm","itemtype":"mod","gradeformatted":"$midterm","grademax":10,"graderaw":8},""" +
                 """{"id":22,"itemname":null,"itemtype":"course","gradeformatted":"$midterm"},{"id":23,"itemname":"Final","itemtype":"mod","gradeformatted":"-"}]}]}"""
         "mod_forum_get_forums_by_courses" -> """[{"id":31,"course":1,"type":"news"},{"id":32,"course":1,"type":"general"}]"""
-        "mod_forum_get_forum_discussions" -> """{"discussions":[${announcements.joinToString(",") { """{"id":$it,"discussion":$it,"subject":"Room change $it","message":"<p>Room C</p>","userfullname":"Dr. Lee","created":$now}""" }}]}"""
+        "mod_forum_get_forum_discussions" -> if (forumDown) """{"exception":"x","errorcode":"down","message":"Down"}""" else """{"discussions":[${announcements.joinToString(",") { """{"id":$it,"discussion":$it,"subject":"Room change $it","message":"<p>Room C</p>","userfullname":"Dr. Lee","created":$now}""" }}]}"""
         else -> error("unexpected Moodle call $fn")
     }
 }
@@ -119,13 +120,19 @@ private class Shown : Notifier {
     }
 }
 
-private class Phone(backends: Backends, scope: CoroutineScope) {
-    private val kv = KeyValueStore(FakeDataStore())
+private class Phone(backends: Backends, scope: CoroutineScope, private val kv: KeyValueStore = KeyValueStore(FakeDataStore())) {
     private val store = AuthStore(kv, PlainSecretCipher)
     private val pb = PocketBaseClient(createHttpClient(HttpClient(backends.pb())), "https://pb.test", store)
     val auth = AuthRepository(pb, store, kv, scope, lazyOf(emptyList()))
     val links = testLinks(pb, auth, kv, scope)
     val notifier = Shown()
+    @Volatile var signInsForgotten = 0
+
+    /** The app started again on the same phone. */
+    fun restarted(backends: Backends, scope: CoroutineScope) = Phone(backends, scope, kv)
+
+    /** The profile as another device left it. */
+    suspend fun profileNow(user: Map<String, JsonElement>) = store.updateRecord(JsonObject(user))
     val repo = MoodleRepository(
         MoodleApi(HttpClient(backends.moodle())),
         links,
@@ -134,6 +141,7 @@ private class Phone(backends: Backends, scope: CoroutineScope) {
         object : Connectivity { override val online = MutableStateFlow(true) },
         notifier,
         scope,
+        forgetSignIn = { signInsForgotten++ },
     )
 
     suspend fun signIn(user: Map<String, JsonElement>) {
@@ -142,7 +150,9 @@ private class Phone(backends: Backends, scope: CoroutineScope) {
     }
 }
 
-private fun scenario(test: suspend (Backends, Phone) -> Unit) = runTest {
+private fun scenario(test: suspend (Backends, Phone) -> Unit) = scenarioIn { b, p, _ -> test(b, p) }
+
+private fun scenarioIn(test: suspend (Backends, Phone, CoroutineScope) -> Unit) = runTest {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     try {
         withContext(Dispatchers.Default) {
@@ -152,7 +162,7 @@ private fun scenario(test: suspend (Backends, Phone) -> Unit) = runTest {
                 phone.signIn(backends.user.toMap())
                 phone.repo.link(MoodleLink(site = Site, token = Token, siteName = "Example U", userId = 5, fullName = "Ada Student"))
                 until { phone.repo.snapshot.value != null }
-                test(backends, phone)
+                test(backends, phone, scope)
             }
         }
     } finally {
@@ -223,6 +233,34 @@ class MoodleRepositoryTest {
         assertEquals(MoodleStatus.None, phone.repo.status.value)
         assertEquals("", (backends.user["moodle_link_e2e"] as? JsonPrimitive)?.content.orEmpty())
         assertNull(phone.links.moodle())
+    }
+
+    @Test fun unlinkingOnAnotherDeviceClearsTheDataHereToo() = scenario { backends, phone ->
+        backends.user["moodle_link_e2e"] = JsonPrimitive("")
+        phone.profileNow(backends.user.toMap())
+        until { phone.repo.snapshot.value == null && phone.signInsForgotten > 0 }
+        assertEquals(MoodleStatus.None, phone.repo.status.value)
+    }
+
+    @Test fun aColdStartReadsItsCacheBeforeItSyncs() = scenarioIn { backends, phone, scope ->
+        phone.repo.setNotify(false)
+        phone.repo.setOverride(1, "MAT101")
+        val again = phone.restarted(backends, scope)
+        again.signIn(backends.user.toMap())
+        // Straight away, before the cached snapshot had a chance to load.
+        assertTrue(again.repo.refresh(force = true))
+        val snap = again.repo.snapshot.value!!
+        assertFalse(snap.notify)
+        assertEquals(mapOf(1L to "MAT101"), snap.overrides)
+    }
+
+    @Test fun aForumThatFailsKeepsItsAnnouncementsAndDoesNotRepeatThem() = scenario { backends, phone ->
+        backends.forumDown = true
+        assertTrue(phone.repo.refresh(force = true))
+        assertEquals(listOf(41L), phone.repo.snapshot.value!!.announcements.map { it.id })
+        backends.forumDown = false
+        assertTrue(phone.repo.refresh(force = true))
+        assertTrue(phone.notifier.titles.isEmpty())
     }
 
     @Test fun unlinkingDuringASyncDoesNotBringTheDataBack() = scenario { backends, phone ->

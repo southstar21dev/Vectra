@@ -27,6 +27,12 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
 import kotlin.coroutines.resume
+import android.webkit.WebStorage
+import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import java.io.File
 
 /**
  * Android linking: the device name from system settings, the Google code scanner (it runs in Play
@@ -65,6 +71,8 @@ class AndroidDeviceLinking(private val context: Context) : DeviceLinking {
     }
 
     override suspend fun browserSignIn(url: String, callbackScheme: String): String? {
+        // Whoever linked Moodle here before must not be signed in for this person.
+        forgetBrowserSignIns()
         val result = CompletableDeferred<String?>()
         SignInWebActivity.pending = SignInWebActivity.Pending(callbackScheme, result)
         withContext(Dispatchers.Main) {
@@ -77,6 +85,17 @@ class AndroidDeviceLinking(private val context: Context) : DeviceLinking {
             result.await()
         } finally {
             if (SignInWebActivity.pending?.result === result) SignInWebActivity.pending = null
+        }
+    }
+
+    override suspend fun forgetBrowserSignIns() {
+        // The folder exists once a WebView has run; without one there is nothing to load WebView for.
+        if (!File(context.applicationInfo.dataDir, "app_webview").exists()) return
+        withContext(Dispatchers.Main) {
+            WebStorage.getInstance().deleteAllData()
+            val cookies = CookieManager.getInstance()
+            suspendCancellableCoroutine { cont -> cookies.removeAllCookies { if (cont.isActive) cont.resume(Unit) } }
+            cookies.flush()
         }
     }
 }
@@ -117,7 +136,7 @@ class SignInWebActivity : ComponentActivity() {
                 }
             }
         }
-        setContentView(web)
+        setContentView(insideSystemBars(web))
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
@@ -127,6 +146,23 @@ class SignInWebActivity : ComponentActivity() {
             },
         )
         if (savedInstanceState == null) web.loadUrl(url) else web.restoreState(savedInstanceState)
+    }
+
+    /** The app draws edge to edge, but a web page doesn't know about the bars or the keyboard. */
+    private fun insideSystemBars(page: WebView): FrameLayout = FrameLayout(this).apply {
+        setBackgroundColor(Color.WHITE)
+        addView(page)
+        WindowCompat.getInsetsController(window, this).run {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
+            val area = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime(),
+            )
+            view.setPadding(area.left, area.top, area.right, area.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

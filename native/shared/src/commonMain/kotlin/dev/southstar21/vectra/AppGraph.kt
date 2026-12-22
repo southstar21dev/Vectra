@@ -184,7 +184,9 @@ abstract class AppGraph {
         notifier: Notifier,
         scope: CoroutineScope,
         files: MoodleFiles,
-    ): MoodleRepository = MoodleRepository(api, links, auth, kv, connectivity, notifier, scope, files = files)
+        linking: DeviceLinking,
+    ): MoodleRepository =
+        MoodleRepository(api, links, auth, kv, connectivity, notifier, scope, files = files, forgetSignIn = linking::forgetBrowserSignIns)
 
     /**
      * The sign-out listeners are declared here rather than registered by each repository as

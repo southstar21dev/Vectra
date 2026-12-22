@@ -16,6 +16,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,6 +48,8 @@ internal class MoodleRepository(
     private val clockMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     /** Files opened from Moodle; their copies go when Moodle is unlinked. */
     private val files: MoodleFiles? = null,
+    /** Forgets the university sign-in in the app's own browser. */
+    private val forgetSignIn: suspend () -> Unit = {},
 ) : SessionListener {
     private val fetcher = MoodleFetcher(api, clockMs)
     private val cache = OfflineCache(kv, UserKeys.MOODLE, MoodleSnapshot.serializer())
@@ -62,6 +66,10 @@ internal class MoodleRepository(
 
     private val _snapshot = MutableStateFlow<MoodleSnapshot?>(null)
     val snapshot: StateFlow<MoodleSnapshot?> = _snapshot.asStateFlow()
+
+    /** Whose cached snapshot is in [snapshot] (or known to be missing); null while it is being read. */
+    private val _loadedUser = MutableStateFlow<String?>(null)
+    val loadedUser: StateFlow<String?> = _loadedUser.asStateFlow()
 
     private val _status = MutableStateFlow(MoodleStatus.None)
     val status: StateFlow<MoodleStatus> = _status.asStateFlow()
@@ -81,11 +89,19 @@ internal class MoodleRepository(
     init {
         scope.launch {
             auth.currentUserId.collect { uid ->
+                _loadedUser.value = null
                 _snapshot.value = uid?.let { cache.read(it) }
-                updateStatus()
+                _loadedUser.value = uid
             }
         }
-        scope.launch { auth.profile.collect { updateStatus(); ensureFresh() } }
+        scope.launch {
+            combine(auth.profile, _loadedUser) { profile, loaded -> profile?.takeIf { it.id == loaded } }.collect { profile ->
+                updateStatus()
+                // Unlinked on another device: what this one fetched goes too.
+                if (profile?.hasMoodleLink == false && _snapshot.value != null) dropData()
+                ensureFresh()
+            }
+        }
         scope.launch { links.vaultState.collect { updateStatus(); if (it is VaultState.Ready) ensureFresh() } }
     }
 
@@ -103,6 +119,8 @@ internal class MoodleRepository(
 
     /** Fetches again when the snapshot is over 30 minutes old (or there is none). */
     fun ensureFresh() {
+        // Not before the cache is read: "no snapshot" would look like a first sync and lose the user's choices.
+        if (_loadedUser.value == null || _loadedUser.value != auth.currentUserId.value) return
         val snap = _snapshot.value
         if (snap != null && clockMs() - snap.fetchedAtMs < STALE_MS) return
         if (auth.profile.value?.hasMoodleLink != true || !connectivity.online.value) return
@@ -122,8 +140,12 @@ internal class MoodleRepository(
     suspend fun unlink() {
         writeLock.withLock { generation++ }
         links.setMoodle(null)
+        dropData()
+    }
+
+    private suspend fun dropData() {
         writeLock.withLock {
-            // Again: a fetch that started while the link was being removed must not bring it back either.
+            // A fetch that started while the link was being removed must not bring it back either.
             generation++
             auth.currentUserId.value?.let { cache.clear(it) }
             _snapshot.value = null
@@ -132,11 +154,14 @@ internal class MoodleRepository(
             _selection.value = null
         }
         files?.clear()
+        runSuspendCatching { forgetSignIn() }
     }
 
     /** Fetches courses, deadlines, grades and announcements. Returns false when it could not. */
     suspend fun refresh(force: Boolean = false): Boolean = lock.withLock {
         val uid = auth.currentUserId.value ?: return@withLock false
+        // The cached snapshot first: without it this would pass for a first sync.
+        combine(_loadedUser, auth.currentUserId) { loaded, now -> loaded == uid || now != uid }.first { it }
         val prev = _snapshot.value
         if (!force && prev != null && clockMs() - prev.fetchedAtMs < MIN_REFRESH_MS) return@withLock true
         val link = links.moodle() ?: run {
@@ -167,7 +192,7 @@ internal class MoodleRepository(
             _snapshot.value = next
             _status.value = MoodleStatus.Ready
             _error.value = null
-            if (prev != null && prev.siteUrl == next.siteUrl && next.notify) notifyChanges(prev, next)
+            if (prev != null && prev.siteUrl == next.siteUrl && next.notify) notifyChanges(notifier, prev, next)
             true
         }
     }
@@ -198,24 +223,11 @@ internal class MoodleRepository(
         cache.write(uid, next)
     }
 
-    /** MO_10: a new grade or announcement since the last fetch. */
-    private fun notifyChanges(prev: MoodleSnapshot, next: MoodleSnapshot) {
-        val oldGrades = prev.grades.associate { (it.courseId to it.itemId) to it.grade }
-        next.grades.filter { !it.isCourseTotal && oldGrades[it.courseId to it.itemId] != it.grade }.take(3).forEach { g ->
-            val course = next.course(g.courseId)?.fullName.orEmpty()
-            notifier.show("New grade: ${g.grade}", listOf(g.name, course).filter { it.isNotBlank() }.joinToString(", "), url = "/schedule", tag = "moodle-grade-${g.itemId}")
-        }
-        val oldNews = prev.announcements.map { it.id }.toSet()
-        next.announcements.filter { it.id !in oldNews }.take(3).forEach { a ->
-            val course = next.course(a.courseId)?.fullName.orEmpty()
-            notifier.show(a.subject, listOf(course, a.author).filter { it.isNotBlank() }.joinToString(", "), url = "/schedule", tag = "moodle-news-${a.id}")
-        }
-    }
-
     override suspend fun onSessionCleared() {
         _snapshot.value = null
         _status.value = MoodleStatus.None
         _error.value = null
+        runSuspendCatching { forgetSignIn() }
     }
 
     companion object {
@@ -237,6 +249,20 @@ private fun withEditsSince(live: MoodleSnapshot?, prev: MoodleSnapshot?, fresh: 
         notify = live.notify,
         materials = live.materials.filterKeys { id -> fresh.courses.any { it.id == id } },
     )
+}
+
+/** MO_10: a new grade or announcement since the last fetch. */
+private fun notifyChanges(notifier: Notifier, prev: MoodleSnapshot, next: MoodleSnapshot) {
+    val oldGrades = prev.grades.associate { (it.courseId to it.itemId) to it.grade }
+    next.grades.filter { !it.isCourseTotal && oldGrades[it.courseId to it.itemId] != it.grade }.take(3).forEach { g ->
+        val course = next.course(g.courseId)?.fullName.orEmpty()
+        notifier.show("New grade: ${g.grade}", listOf(g.name, course).filter { it.isNotBlank() }.joinToString(", "), url = "/schedule", tag = "moodle-grade-${g.itemId}")
+    }
+    val oldNews = prev.announcements.map { it.id }.toSet()
+    next.announcements.filter { it.id !in oldNews }.take(3).forEach { a ->
+        val course = next.course(a.courseId)?.fullName.orEmpty()
+        notifier.show(a.subject, listOf(course, a.author).filter { it.isNotBlank() }.joinToString(", "), url = "/schedule", tag = "moodle-news-${a.id}")
+    }
 }
 
 /** Pairs a Moodle course with a timetable course ([courseKey]), or hides it with "". */

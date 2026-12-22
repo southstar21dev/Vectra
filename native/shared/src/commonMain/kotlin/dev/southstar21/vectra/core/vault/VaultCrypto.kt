@@ -29,7 +29,7 @@ internal object VaultCrypto {
     private val ecdh get() = provider.get(ECDH)
 
     const val KeyBytes = 32
-    private const val PairInfo = "vectra-pair-v1"
+    private const val PairInfo = "vectra-pair-v2"
     private const val KeyIdLabel = "vectra-vault-id"
 
     fun newKey(): ByteArray = CryptographySystem.getDefaultRandom().nextBytes(KeyBytes)
@@ -62,14 +62,14 @@ internal object VaultCrypto {
         return Ephemeral(pair, b64(pair.publicKey.encodeToByteArray(EC.PublicKey.Format.RAW)))
     }
 
-    /** The AES key both sides of pairing [pairingId] derive from their own [mine] and the [theirs] public key. */
-    suspend fun pairKey(mine: Ephemeral, theirs: String, pairingId: String): ByteArray {
+    /** The AES key both sides of a pairing derive from [code]'s secret, their own [mine] and the [theirs] public key. */
+    suspend fun pairKey(mine: Ephemeral, theirs: String, code: PairingCode): ByteArray {
         val peer = ecdh.publicKeyDecoder(EC.Curve.P256)
             .decodeFromByteArray(EC.PublicKey.Format.RAW, unb64(theirs) ?: error("Bad public key"))
         val shared = mine.pair.privateKey.sharedSecretGenerator().generateSharedSecretToByteArray(peer)
         return provider.get(HKDF)
-            .secretDerivation(SHA256, 256.bits, salt = pairingId.encodeToByteArray(), info = PairInfo.encodeToByteArray())
-            .deriveSecretToByteArray(shared)
+            .secretDerivation(SHA256, 256.bits, salt = code.pairingId.encodeToByteArray(), info = PairInfo.encodeToByteArray())
+            .deriveSecretToByteArray(shared + code.secret.encodeToByteArray())
     }
 
     private fun ByteArray.toHex(): String = joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }

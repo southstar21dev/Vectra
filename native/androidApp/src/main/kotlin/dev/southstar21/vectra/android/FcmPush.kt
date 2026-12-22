@@ -36,7 +36,7 @@ class FcmPush(private val context: Context) : PushRegistrar {
     }
 
     /** Sets up Firebase before anything needs it (a push can start the process with no activity). */
-    fun start() {
+    override fun start() {
         firebase
     }
 

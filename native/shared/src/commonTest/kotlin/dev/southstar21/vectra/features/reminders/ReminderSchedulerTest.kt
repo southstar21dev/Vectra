@@ -95,7 +95,7 @@ private fun classRows(): List<JsonObject> = (0..6).map { day ->
     )
 }
 
-private class Harness {
+private class Harness(val trackerUser: MutableStateFlow<String?>? = null) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val kv = KeyValueStore(FakeDataStore())
     val notifier = RecordingNotifier()
@@ -109,7 +109,7 @@ private class Harness {
     val auth = AuthRepository(pb, store, kv, scope, lazyOf(emptyList()))
     private val crypto = CryptoClient(pb, scope)
     val schedule = ScheduleRepository(pb, crypto, kv, connectivity, auth, http, scope, NeptunSyncListener { }, testLinks(pb, auth, kv, scope))
-    private val courseTracker = CourseTrackerRepository(FakeCloud(), PassThroughCipher, kv, scope, auth.currentUserId, isOnline = { true })
+    val courseTracker = CourseTrackerRepository(FakeCloud(), PassThroughCipher, kv, scope, trackerUser ?: auth.currentUserId, isOnline = { true })
     private val transit = TransitRepository(
         pb, crypto, kv, auth, connectivity, RealFutarSource(FutarApi(pb), scope), http, "https://web.test/", CatalogDiskCache(Path("vectra-reminder-test-unused")), scope,
     )
@@ -139,7 +139,7 @@ private class Harness {
     suspend fun signIn() {
         store.save(AuthState("tok", JsonObject(mapOf("id" to JsonPrimitive(UserId)))))
         schedule.onForeground()
-        until { schedule.localReady.value && schedule.events.value.isNotEmpty() }
+        until { schedule.localReady.value && schedule.events.value.isNotEmpty() && courseTracker.loadedUser.value == UserId }
     }
 
     suspend fun turnOn(prefs: (ReminderPrefs) -> ReminderPrefs = { it.copy(beforeClass = true) }) {
@@ -179,6 +179,29 @@ class ReminderSchedulerTest {
         scheduler.reschedule()
         val at = assertNotNull(notifier.replans.last())
         assertTrue(at in (before + ReminderScheduler.ReplanIntervalMs)..(nowMs() + ReminderScheduler.ReplanIntervalMs))
+    }
+
+    /** A plan made before the "No class" marks are read would remind of classes that are off. */
+    @Test fun nothingIsPlannedBeforeTheCachesAreRead() = runTest {
+        val h = Harness(trackerUser = MutableStateFlow(null))
+        try {
+            withContext(Dispatchers.Default) {
+                withTimeout(55_000) {
+                    h.store.save(AuthState("tok", JsonObject(mapOf("id" to JsonPrimitive(UserId)))))
+                    h.schedule.onForeground()
+                    until { h.schedule.localReady.value && h.schedule.events.value.isNotEmpty() }
+                    h.turnOn()
+                    h.scheduler.reschedule()
+                    assertTrue(h.notifier.plans.isEmpty())
+                    h.trackerUser!!.value = UserId
+                    until { h.courseTracker.loadedUser.value == UserId }
+                    h.scheduler.reschedule()
+                    assertTrue(h.notifier.last.isNotEmpty())
+                }
+            }
+        } finally {
+            h.scope.cancel()
+        }
     }
 
     @Test fun signedOutCancelsEveryReminder() = scenario {

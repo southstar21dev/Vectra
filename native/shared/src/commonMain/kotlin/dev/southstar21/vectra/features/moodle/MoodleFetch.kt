@@ -23,7 +23,7 @@ internal class MoodleFetcher(private val api: MoodleApi, private val clockMs: ()
         val deadlines = async { if (MoodleFeature.Deadlines in features) runSuspendCatching { fetchDeadlines(site, token) }.getOrNull() else emptyList() }
         val grades = async { if (MoodleFeature.Grades in features) runSuspendCatching { fetchGrades(site, token, userId, courses, same?.grades.orEmpty()) }.getOrNull() else emptyList() }
         val news = async {
-            if (MoodleFeature.Announcements in features) runSuspendCatching { fetchAnnouncements(site, token, courses) }.getOrNull() else emptyList()
+            if (MoodleFeature.Announcements in features) runSuspendCatching { fetchAnnouncements(site, token, courses, same?.announcements.orEmpty()) }.getOrNull() else emptyList()
         }
         MoodleSnapshot(
             siteUrl = site,
@@ -130,7 +130,13 @@ internal class MoodleFetcher(private val api: MoodleApi, private val clockMs: ()
         }.awaitAll().flatten()
     }
 
-    private suspend fun fetchAnnouncements(site: String, token: String, courses: List<MoodleCourse>): List<MoodleAnnouncement> = coroutineScope {
+    /** Each news forum's announcements. One that fails keeps what [prev] had, or they would be announced as new next time. */
+    private suspend fun fetchAnnouncements(
+        site: String,
+        token: String,
+        courses: List<MoodleCourse>,
+        prev: List<MoodleAnnouncement>,
+    ): List<MoodleAnnouncement> = coroutineScope {
         if (courses.isEmpty()) return@coroutineScope emptyList()
         val params = courses.mapIndexed { i, c -> "courseids[$i]" to c.id.toString() }.toMap()
         val forums = (api.call(site, token, "mod_forum_get_forums_by_courses", params) as JsonArray)
@@ -155,9 +161,9 @@ internal class MoodleFetcher(private val api: MoodleApi, private val clockMs: ()
                             url = "$site/mod/forum/discuss.php?d=$discussion",
                         )
                     }
-                }.getOrDefault(emptyList())
+                }.getOrElse { prev.filter { it.courseId == forum.long("course") } }
             }
-        }.awaitAll().flatten().sortedByDescending { it.postedAt }
+        }.awaitAll().flatten().distinctBy { it.id }.sortedByDescending { it.postedAt }
     }
 
     /** A course's sections with their files and links. Empty sections are left out. */

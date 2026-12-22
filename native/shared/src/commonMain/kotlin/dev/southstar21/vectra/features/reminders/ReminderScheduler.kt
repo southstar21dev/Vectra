@@ -11,6 +11,7 @@ import dev.southstar21.vectra.core.time.nowMs
 import dev.southstar21.vectra.core.util.runSuspendCatching
 import dev.southstar21.vectra.features.coursetracker.CourseTrackerRepository
 import dev.southstar21.vectra.features.moodle.MoodleRepository
+import dev.southstar21.vectra.features.moodle.hasDeadlinesAhead
 import dev.southstar21.vectra.features.moodle.planDeadlineReminders
 import dev.southstar21.vectra.features.schedule.ScheduleRepository
 import dev.southstar21.vectra.features.transit.data.TransitRepository
@@ -19,6 +20,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -61,6 +63,17 @@ class ReminderScheduler internal constructor(
     private val departures = DepartureLookup(transit)
     private var started = false
 
+    /**
+     * Whether everything a plan is made from has been read from this device's storage. Before that,
+     * "No class" marks and Moodle deadlines look like there are none.
+     */
+    private val cachesReady: Flow<Boolean> = combine(
+        schedule.localReady,
+        auth.session.map { it?.userId },
+        courseTracker.loadedUser,
+        moodle?.loadedUser ?: flowOf(null),
+    ) { ready, user, tracker, deadlines -> ready && tracker == user && (moodle == null || deadlines == user) }
+
     /** What is scheduled right now (the test reminder rides along with it). */
     private var planned: List<ScheduledNotification> = emptyList()
 
@@ -84,7 +97,7 @@ class ReminderScheduler internal constructor(
                 schedule.items,
                 courseTracker.data,
                 combine(
-                    schedule.localReady,
+                    cachesReady,
                     auth.session.map { it?.userId },
                     updateGate.state,
                     moodle?.snapshot?.map { it?.notify to it?.deadlines } ?: flowOf(null),
@@ -109,7 +122,7 @@ class ReminderScheduler internal constructor(
         // After a reboot no screen has read the stored session; without this every reminder is dropped.
         auth.restore()
         start()
-        withTimeoutOrNull(timeoutMs) { schedule.localReady.first { it } }
+        withTimeoutOrNull(timeoutMs) { cachesReady.first { it } }
         reschedule()
     }
 
@@ -129,15 +142,21 @@ class ReminderScheduler internal constructor(
             notifier.scheduleReplan(null)
             return@withLock
         }
-        val deadlines = planDeadlineReminders(moodle?.snapshot?.value, schedule.events.value, nowMs())
-        if (auth.session.value == null || (!prefs.anyOn && deadlines.isEmpty())) {
+        if (auth.session.value == null) {
             apply(emptyList())
             notifier.scheduleReplan(null)
             return@withLock
         }
-        // Before the cached schedule is in memory an empty list means "not read yet", not "no classes".
-        if (!schedule.localReady.value) return@withLock
+        // Until the caches are in memory an empty list means "not read yet", not "nothing there".
+        if (!cachesReady.first()) return@withLock
         val now = nowMs()
+        val deadlines = planDeadlineReminders(moodle?.snapshot?.value, schedule.events.value, now)
+        if (!prefs.anyOn && deadlines.isEmpty()) {
+            apply(emptyList())
+            // A deadline further away than the plan reaches still needs a replan when it comes closer.
+            notifier.scheduleReplan(if (hasDeadlinesAhead(moodle?.snapshot?.value, now)) now + ReplanIntervalMs else null)
+            return@withLock
+        }
         val events = schedule.events.value
         val items = schedule.items.value.map { it.toItem() }
         val sessions = withContext(Dispatchers.Default) {

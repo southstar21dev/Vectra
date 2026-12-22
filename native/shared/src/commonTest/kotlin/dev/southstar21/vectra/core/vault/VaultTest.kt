@@ -15,8 +15,10 @@ import dev.southstar21.vectra.core.platform.PlainSecretCipher
 import dev.southstar21.vectra.features.coursetracker.FakeDataStore
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
@@ -55,6 +57,12 @@ private class FakeServer {
     /** A server from before the new fields: PocketBase drops fields it does not know, without an error. */
     var oldSchema = false
 
+    /** Runs once, after the next answer about the users row: another device's change in between. */
+    var afterNextUserRead: (suspend () -> Unit)? = null
+
+    /** Pairing lookups that fail before one gets through (the connection drops while a code is shown). */
+    var failPairingReads = 0
+
     /** The users row refuses every change (the device is offline, or the server is down). */
     var refuseUpdates = false
     private val newFields = setOf("neptun_link_e2e", "moodle_link_e2e", "vault_key_id")
@@ -72,27 +80,48 @@ private class FakeServer {
                     val values = (b.getValue("values") as JsonArray).map { (it as JsonPrimitive).content }
                     json(JsonObject(mapOf("values" to JsonArray(values.map { JsonPrimitive(it.removePrefix("vc3:")) }))).toString())
                 }
-                path == "/api/collections/users/records/$Owner" && req.method == HttpMethod.Patch -> {
-                    check(!refuseUpdates) { "offline" }
-                    user += body(req).filterKeys { !oldSchema || it !in newFields }
-                    json(JsonObject(user).toString())
-                }
-                path == "/api/collections/users/records/$Owner" -> json(JsonObject(user).toString())
-                path == "/api/collections/device_pairings/records" && req.method == HttpMethod.Post -> {
-                    val id = "pair${nextId++}"
-                    pairings[id] = (body(req) + ("id" to JsonPrimitive(id))).toMutableMap()
-                    json(JsonObject(pairings.getValue(id)).toString())
-                }
-                path.startsWith("/api/collections/device_pairings/records/") -> {
-                    val id = path.substringAfterLast('/')
-                    val row = pairings[id] ?: return@MockEngine respond("{}", HttpStatusCode.NotFound)
-                    when (req.method) {
-                        HttpMethod.Patch -> { row += body(req); json(JsonObject(row).toString()) }
-                        HttpMethod.Delete -> { pairings.remove(id); respond("", HttpStatusCode.NoContent) }
-                        else -> json(JsonObject(row).toString())
-                    }
-                }
+                path == "/api/collections/users/records/$Owner" -> users(this, req)
+                path.startsWith("/api/collections/device_pairings/records") -> pairing(this, req)
                 else -> error("unexpected ${req.method} $path")
+            }
+        }
+    }
+
+    private suspend fun users(on: MockRequestHandleScope, req: HttpRequestData): HttpResponseData {
+        if (req.method != HttpMethod.Patch) {
+            val seen = JsonObject(user).toString()
+            afterNextUserRead?.let { afterNextUserRead = null; it() }
+            return on.json(seen)
+        }
+        check(!refuseUpdates) { "offline" }
+        if (replacesTheKey(body(req))) {
+            return on.respond("{\"status\":400,\"message\":\"The account already has a vault key.\"}", HttpStatusCode.BadRequest)
+        }
+        user += body(req).filterKeys { !oldSchema || it !in newFields }
+        return on.json(JsonObject(user).toString())
+    }
+
+    /** What the server's vault key guard refuses: a second key without starting over. */
+    private fun replacesTheKey(change: JsonObject): Boolean {
+        val next = (change["vault_key_id"] as? JsonPrimitive)?.content ?: return false
+        val startsOver = "neptun_link_e2e" in change && "moodle_link_e2e" in change
+        return !startsOver && (field("vault_key_id") ?: next) != next
+    }
+
+    private fun pairing(on: MockRequestHandleScope, req: HttpRequestData): HttpResponseData {
+        if (req.method == HttpMethod.Post) {
+            val id = "pair${nextId++}"
+            pairings[id] = (body(req) + ("id" to JsonPrimitive(id))).toMutableMap()
+            return on.json(JsonObject(pairings.getValue(id)).toString())
+        }
+        val id = req.url.encodedPath.substringAfterLast('/')
+        val row = pairings[id] ?: return on.respond("{}", HttpStatusCode.NotFound)
+        return when (req.method) {
+            HttpMethod.Patch -> { row += body(req); on.json(JsonObject(row).toString()) }
+            HttpMethod.Delete -> { pairings.remove(id); on.respond("", HttpStatusCode.NoContent) }
+            else -> {
+                check(failPairingReads-- <= 0) { "offline" }
+                on.json(JsonObject(row).toString())
             }
         }
     }
@@ -169,18 +198,21 @@ class VaultCryptoTest {
     @Test fun bothSidesOfAPairingDeriveTheSameKey() = runTest {
         val a = VaultCrypto.ephemeral()
         val b = VaultCrypto.ephemeral()
-        val ab = VaultCrypto.pairKey(a, b.publicKey, "pair1")
-        assertTrue(ab.contentEquals(VaultCrypto.pairKey(b, a.publicKey, "pair1")))
-        assertFalse(ab.contentEquals(VaultCrypto.pairKey(b, a.publicKey, "pair2")))
-        assertFalse(ab.contentEquals(VaultCrypto.pairKey(VaultCrypto.ephemeral(), a.publicKey, "pair1")))
+        fun code(id: String, secret: String = "s1") = PairingCode(id, Owner, a.publicKey, secret)
+        val ab = VaultCrypto.pairKey(a, b.publicKey, code("pair1"))
+        assertTrue(ab.contentEquals(VaultCrypto.pairKey(b, a.publicKey, code("pair1"))))
+        assertFalse(ab.contentEquals(VaultCrypto.pairKey(b, a.publicKey, code("pair2"))))
+        assertFalse(ab.contentEquals(VaultCrypto.pairKey(VaultCrypto.ephemeral(), a.publicKey, code("pair1"))))
+        // The secret is only in the QR code: without it the public keys the server saw are not enough.
+        assertFalse(ab.contentEquals(VaultCrypto.pairKey(b, a.publicKey, code("pair1", secret = "s2"))))
     }
 
     @Test fun pairingCodesRoundTripAndRejectOtherText() {
-        val code = PairingCode("abc123", Owner, "pubKEY_-x")
+        val code = PairingCode("abc123", Owner, "pubKEY_-x", "secret")
         assertEquals(code, PairingCode.parse(code.encode()))
         assertNull(PairingCode.parse("https://example.com"))
-        assertNull(PairingCode.parse("vectra:pair:1:a:b"))
-        assertNull(PairingCode.parse("vectra:pair:1:a::c"))
+        assertNull(PairingCode.parse("vectra:pair:2:a:b:c"))
+        assertNull(PairingCode.parse("vectra:pair:2:a::c:d"))
     }
 }
 
@@ -232,7 +264,7 @@ class VaultTest {
         val senderPub = (row.getValue("sender_pub") as JsonPrimitive).content
         // Someone with the record but not the new device's private key derives a different key.
         val eavesdropper = VaultCrypto.ephemeral()
-        val guess = VaultCrypto.pairKey(eavesdropper, senderPub, offer.code.pairingId)
+        val guess = VaultCrypto.pairKey(eavesdropper, senderPub, offer.code)
         assertNull(VaultCrypto.open(guess, sealed, "pair:${offer.code.pairingId}:$Owner"))
     }
 
@@ -249,7 +281,7 @@ class VaultTest {
     @Test fun anotherAccountsCodeIsRefusedBeforeAnythingIsSent() = scenario {
         val phone = device()
         phone.links.setNeptunUrl(NeptunFeed)
-        val foreign = PairingCode("pairX", "someone-else", VaultCrypto.ephemeral().publicKey).encode()
+        val foreign = PairingCode("pairX", "someone-else", VaultCrypto.ephemeral().publicKey, "secret").encode()
         assertEquals(PairingProblem.OtherAccount, assertFailsWith<PairingException> { phone.pairing.inspect(foreign) }.problem)
         assertEquals(PairingProblem.NotACode, assertFailsWith<PairingException> { phone.pairing.inspect("hello") }.problem)
     }
@@ -316,5 +348,39 @@ class VaultTest {
         assertEquals(oldId, server.field("vault_key_id"))
         assertEquals(VaultState.Ready(oldId!!), phone.vault.state.value)
         assertEquals(NeptunFeed, phone.links.neptunUrl())
+    }
+
+    @Test fun ofTwoDevicesMakingAKeyAtOnceTheSecondOneIsLocked() = scenario {
+        val phone = device()
+        val tablet = device()
+        // Both look before either writes: the phone's key arrives between the tablet's look and its write.
+        server.afterNextUserRead = { server.user["vault_key_id"] = JsonPrimitive(VaultCrypto.keyId(VaultCrypto.newKey())) }
+        assertFailsWith<VaultLockedException> { tablet.links.setNeptunUrl(NeptunFeed) }
+        until { tablet.vault.state.value == VaultState.Locked }
+        assertNull(server.field("neptun_link_e2e"))
+        assertFailsWith<VaultLockedException> { phone.links.setNeptunUrl(NeptunFeed) }
+    }
+
+    @Test fun aDeviceLeftWithAnOldKeyDoesNotHandItOver() = scenario {
+        val phone = device()
+        phone.links.setNeptunUrl(NeptunFeed)
+        val tablet = device()
+        tablet.vault.reset()
+        val laptop = device()
+        val request = phone.pairing.inspect(laptop.pairing.offer("Laptop").code.encode())
+        // The phone's own profile still names the old key.
+        assertEquals(PairingProblem.NotLinked, assertFailsWith<PairingException> { phone.pairing.send(request) }.problem)
+        until { phone.vault.state.value == VaultState.Locked }
+    }
+
+    @Test fun aLostConnectionWhileACodeIsShownIsWaitedOut() = scenario {
+        val phone = device()
+        phone.links.setNeptunUrl(NeptunFeed)
+        val tablet = device()
+        val offer = tablet.pairing.offer("iPad")
+        phone.pairing.send(phone.pairing.inspect(offer.code.encode()))
+        server.failPairingReads = 2
+        assertTrue(tablet.pairing.await(offer, pollMs = 20))
+        until { tablet.vault.state.value is VaultState.Ready }
     }
 }

@@ -162,7 +162,7 @@ private fun aboutRows(graph: AppGraph, tipsLeft: Int, onShowTips: () -> Unit): L
             }
         }
     } else null,
-    { SignOutRow(graph.auth) },
+    { SignOutRow(graph) },
 )
 
 /** Passkey rows for the Account group. */
