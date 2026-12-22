@@ -136,7 +136,6 @@ private class TrackerBackend {
 private class RecordingSource : FutarSource {
     val calls = mutableListOf<String>()
     override suspend fun arrivals(stopId: String) = FutarArrivalsResponse().also { calls += "arrivals:$stopId" }
-    override suspend fun arrivalsWithLimit(stopId: String, limit: Int) = FutarArrivalsResponse().also { calls += "arrivalsWithLimit:$stopId" }
     override suspend fun stopArrivals(stopId: String, minutesAfter: Int) = FutarArrivalsResponse().also { calls += "stopArrivals:$stopId" }
     override suspend fun arrivalsBatch(stopIds: List<String>, minutesAfter: Int) =
         StopArrivalsBatch(stopIds.associateWith { FutarArrivalsResponse() }, emptyMap()).also { calls += "batch:${stopIds.joinToString(",")}" }
@@ -279,7 +278,6 @@ class TransitRepositoryTest {
         val demoStop = DemoLines.first().stops.first().stopId
         assertTrue(DemoFeed.handles(demoStop))
         repo.feeds.arrivals.fetch(demoStop)
-        repo.feeds.deepArrivals.fetch(demoStop to 10)
         repo.stopArrivals(demoStop, 30)
         assertEquals(emptyList(), source.calls)
         repo.feeds.arrivals.fetch("S1")

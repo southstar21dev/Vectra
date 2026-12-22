@@ -147,6 +147,13 @@ internal fun isLocationStale(state: WatchLocationState, now: Long = nowMs(), max
     return now - state.lastUpdatedMs > maxAgeMs
 }
 
+/**
+ * A position no newer fix has confirmed for [StoredLocationMaxAgeMs] is not where you are any more:
+ * back to locating until the next fix, as a stored one of that age is not loaded either.
+ */
+internal fun expireOldFix(state: WatchLocationState, now: Long = nowMs()): WatchLocationState =
+    if (isLocationStale(state, now, StoredLocationMaxAgeMs)) state.copy(status = WatchLocationStatus.Locating) else state
+
 /** writeStoredLocation's payload: the JSON stored under [DeviceLocationStorageKey], or null (nothing to persist). */
 internal fun storedLocationJson(state: WatchLocationState): String? {
     if (state.status != WatchLocationStatus.Tracking) return null
@@ -375,8 +382,10 @@ internal class DeviceLocation(
 
     private fun restartWatchIfStale() {
         if (!sessionActive || permissionDenied) return
+        _state.value = expireOldFix(_state.value)
         // A dead watch can also surface as a stuck error state.
-        val needsRestart = _state.value.status == WatchLocationStatus.Error || isLocationStale(_state.value)
+        val lost = _state.value.status == WatchLocationStatus.Locating && _state.value.lastUpdatedMs > 0
+        val needsRestart = lost || _state.value.status == WatchLocationStatus.Error || isLocationStale(_state.value)
         if (!needsRestart) return
         val cooldown = RestartCooldownMs * minOf(failedRestartCount + 1, 6)
         if (nowMs() - lastWatchStartedAt < cooldown) return
@@ -389,6 +398,7 @@ internal class DeviceLocation(
     fun onResume() {
         permissionDenied = false
         if (!sessionActive) return
+        _state.value = expireOldFix(_state.value)
         // A permission revoked in system settings does not always end a running watch (iOS just stops
         // delivering fixes and the last one keeps reading as Tracking): restart so the denial is seen.
         if (watchJob != null && provider.permission() == GeoPermission.Denied) stopWatch()
@@ -399,6 +409,7 @@ internal class DeviceLocation(
         if (sessionActive) return
         sessionActive = true
         permissionDenied = false
+        _state.value = expireOldFix(_state.value)
         watchdogJob = scope.launch(confined) {
             while (true) {
                 delay(WatchdogIntervalMs)

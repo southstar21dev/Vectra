@@ -73,17 +73,6 @@ class FutarApiTest {
         assertEquals(HttpMethod.Post, reqs[0].method)
     } }
 
-    @Test fun forwardsDeepLimit() = runTest { withContext(Dispatchers.Default) {
-        val reqs = mutableListOf<HttpRequestData>()
-        api(reqs).fetchStopArrivals("BKK_123", 90, 200)
-        assertEquals(
-            VectraJson.parseToJsonElement(
-                """{"endpoint":"arrivals-and-departures-for-stop","params":{"stopId":"BKK_123","minutesBefore":0,"minutesAfter":90,"limit":200}}""",
-            ),
-            body(reqs[0]),
-        )
-    } }
-
     /** Futár's own default is 60 stop-times, which truncates the 90-minute window at a big interchange. */
     @Test fun shallowFetchAsksForTheFullCap() = runTest { withContext(Dispatchers.Default) {
         val reqs = mutableListOf<HttpRequestData>()

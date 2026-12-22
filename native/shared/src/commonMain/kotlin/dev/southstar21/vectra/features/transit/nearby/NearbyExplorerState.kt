@@ -17,6 +17,8 @@ import dev.southstar21.vectra.core.maps.LatLon
 import dev.southstar21.vectra.core.maps.PlacedVehicle
 import dev.southstar21.vectra.core.maps.VehiclePlacementInput
 import dev.southstar21.vectra.core.maps.placeVehiclesOnPolyline
+import dev.southstar21.vectra.features.transit.rememberOnline
+import dev.southstar21.vectra.features.transit.isArrivalsStale
 import dev.southstar21.vectra.features.transit.collect
 import dev.southstar21.vectra.features.transit.createModeFilterWriteQueue
 import dev.southstar21.vectra.features.transit.data.DeviceLocation
@@ -152,6 +154,8 @@ internal data class NearbyExplorerState(
     val chips: List<NearbyChip>,
     val arrivalsEnabled: Boolean,
     val isArrivalsLoading: Boolean,
+    /** The times are from an old poll (or the phone is offline): none of them reads as live. */
+    val arrivalsStale: Boolean,
     val modeFilter: List<String>,
     val handleToggleMode: (String) -> Unit,
     val handleSelectItem: (RadarDepartureItem) -> Unit,
@@ -219,6 +223,10 @@ internal fun rememberNearbyExplorer(repo: TransitRepository, deviceLocation: Dev
     val arrivalStopIds = remember(arrivalStops) { arrivalStops.map { it.id } }
     val stopArrivalsResults = rememberBatchStopArrivals(repo.feeds, arrivalStopIds)
 
+    val offline = !rememberOnline(repo.online)
+    val arrivalsAt = arrivalStops.maxOfOrNull { stopArrivalsResults[it.id]?.dataUpdatedAt ?: 0L } ?: 0L
+    val arrivalsStale = arrivalsAt > 0 && isArrivalsStale(arrivalsAt, now, offline)
+
     val boards = remember(arrivalStops, stopArrivalsResults, catalogRoutes.data) {
         arrivalStops.associate { it.id to parseAllNearbyBoards(stopArrivalsResults[it.id]?.data, catalogRoutes.data) }
     }
@@ -249,9 +257,10 @@ internal fun rememberNearbyExplorer(repo: TransitRepository, deviceLocation: Dev
         buildExplorerMapStops(stopsInView, arrivalsByStopId, vp.bounds)
     }
 
-    val feed = remember(arrivalsEnabled, arrivalStops, stopDeparturesMap, now, modeFilter) {
+    val feed = remember(arrivalsEnabled, arrivalStops, stopDeparturesMap, now, modeFilter, arrivalsStale) {
         if (!arrivalsEnabled) emptyList()
         else buildRadarDepartures(stops = arrivalStops, stopDeparturesMap = stopDeparturesMap, now = now, modeFilter = modeFilter, maxItems = MaxFeedItems)
+            .map { if (arrivalsStale) it.copy(isPredicted = false) else it }
     }
 
     // Clear the focus when its stop leaves the viewport (never paints an off-screen focus).
@@ -414,7 +423,7 @@ internal fun rememberNearbyExplorer(repo: TransitRepository, deviceLocation: Dev
         focusedStopId = focusedMapStopId,
         focusStop = focusStop,
         clearFocus = clearFocus,
-        selection = selection,
+        selection = if (arrivalsStale) selection?.copy(isPredicted = false) else selection,
         selectedStop = selectedStop,
         polylines = polylines,
         routeStops = routeStops,
@@ -424,6 +433,7 @@ internal fun rememberNearbyExplorer(repo: TransitRepository, deviceLocation: Dev
         chips = chips,
         arrivalsEnabled = arrivalsEnabled,
         isArrivalsLoading = isArrivalsLoading,
+        arrivalsStale = arrivalsStale,
         modeFilter = modeFilter,
         handleToggleMode = handleToggleMode,
         handleSelectItem = handleSelectItem,

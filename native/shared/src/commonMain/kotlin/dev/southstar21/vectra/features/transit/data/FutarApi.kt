@@ -38,7 +38,7 @@ internal interface FutarEnvelope {
  * and covers 60–90+ min even at Deák tér; without it Futár stops at 60, which at a
  * station-level stop id is only minutes of metro and tram traffic.
  */
-internal const val DeepArrivalsLimit = 200
+internal const val ArrivalsLimit = 200
 
 /** Stops per batch request — mirrors the server-side cap (backend/internal/futar/). */
 internal const val MaxBatchArrivalStops = 20
@@ -187,14 +187,14 @@ internal class FutarApi(
     private suspend inline fun <reified T : FutarEnvelope> proxy(endpoint: String, params: Map<String, Any>): T =
         proxy(endpoint, params, serializer<T>())
 
-    suspend fun fetchStopArrivals(stopId: String, minutesAfter: Int = 60, limit: Int? = null): FutarArrivalsResponse {
-        val params = mutableMapOf<String, Any>(
+    suspend fun fetchStopArrivals(stopId: String, minutesAfter: Int = 60): FutarArrivalsResponse {
+        val params = mapOf<String, Any>(
             "stopId" to normalizeStopIdToStation(stopId),
             "minutesBefore" to 0,
             "minutesAfter" to minutesAfter,
+            // Always explicit: Futár's default (60) truncates big interchanges.
+            "limit" to ArrivalsLimit,
         )
-        // An explicit cap even for shallow polls: Futár's default (60) truncates big interchanges.
-        params["limit"] = limit?.takeIf { it > 0 } ?: DeepArrivalsLimit
         return proxy("arrivals-and-departures-for-stop", params)
     }
 

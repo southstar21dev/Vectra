@@ -48,6 +48,7 @@ import dev.southstar21.vectra.features.transit.data.TransitTracker
 import dev.southstar21.vectra.features.transit.extractHeadsignDestination
 import dev.southstar21.vectra.features.transit.formatRouteDisplayName
 import dev.southstar21.vectra.features.transit.getTrackerStops
+import dev.southstar21.vectra.features.transit.arrivalsStaleNow
 import dev.southstar21.vectra.features.transit.isArrivalsStale
 import dev.southstar21.vectra.features.transit.isHeadsignMatch
 import dev.southstar21.vectra.features.transit.isReplacementAlert
@@ -114,10 +115,12 @@ internal fun rememberStopStrip(repo: TransitRepository, tracker: TransitTracker,
     val q = live.arrivalsQuery
     val updatedAt = q.dataUpdatedAt.takeIf { it > 0 }
     val frozen = isArrivalsStale(updatedAt, now, offline)
+    // Out-of-date times stop at the snapshot: run on, a tram long gone would sit at your stop as "NOW".
+    val clock = arrivalsStaleNow(updatedAt, now, offline)
     val metro = tracker.routeType == RouteType.Subway
     // Enriched: the metro, which reports no GPS, gets its timetable-estimated position.
     val dirs = remember(live.enriched) { live.enriched.map { it.toStripDirection() } }
-    val model = remember(dirs, now, metro, frozen) { buildStripModel(dirs, now, metro, frozen) }
+    val model = remember(dirs, clock, metro, frozen) { buildStripModel(dirs, clock, metro, frozen) }
     val alerts = remember(q.data, tracker, stop.stopId, now / 60_000) {
         parseAlerts(q.data, AlertContext(tracker.routeId, tracker.routeShortName, tracker.routeType, stop.stopId), now)
     }
@@ -131,9 +134,9 @@ internal fun rememberStopStrip(repo: TransitRepository, tracker: TransitTracker,
         error = !loaded && q.isError,
         noDepartures = loaded && live.arrivals.isEmpty(),
         alerts = alerts,
-        extra = remember(dirs, now, metro, frozen) { extraRows(extraDirections(dirs), now, metro, frozen) },
+        extra = remember(dirs, clock, metro, frozen) { extraRows(extraDirections(dirs), clock, metro, frozen) },
         pending = !offline && !q.isError && (!loaded || isArrivalsStale(updatedAt, now, false)),
-        now = now,
+        now = clock,
         divertedTo = divertedTo,
     )
 }

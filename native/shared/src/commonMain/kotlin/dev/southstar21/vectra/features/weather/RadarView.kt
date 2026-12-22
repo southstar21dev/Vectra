@@ -47,7 +47,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import dev.southstar21.vectra.core.designsystem.components.VText
 import dev.southstar21.vectra.core.designsystem.icons.RemixIcons
 import dev.southstar21.vectra.core.designsystem.theme.Palette
@@ -318,15 +321,15 @@ internal class RadarTimelineState {
         if (i in samples.indices) samples[i] = sample
     }
 
-    /** New data: keep the frame on screen if it's still there, else go to the live one (always on first load). */
-    fun accept(next: NormalizedRadarData?, snapToLive: Boolean) {
+    /** New data: the live frame moves on to the newest one; a frame picked from the past stays while it is still there. */
+    fun accept(next: NormalizedRadarData?) {
         if (next == null || next === data) return
-        val shown = current
+        val shown = current.takeIf { it != live }
         data = next
         samples.clear()
         repeat(next.radarFrames.size) { samples += null }
         val same = shown?.let { s -> next.radarFrames.indexOfFirst { it.time == s.time } } ?: -1
-        index = if (snapToLive || same < 0) next.radarFrames.indexOf(live).coerceAtLeast(0) else same
+        index = if (same < 0) next.radarFrames.indexOf(live).coerceAtLeast(0) else same
     }
 }
 
@@ -334,17 +337,17 @@ internal class RadarTimelineState {
 private fun rememberRadarTimeline(repo: WeatherRepository): RadarTimelineState {
     val state = remember { RadarTimelineState() }
     val radar by repo.radar.collectAsStateWithLifecycle()
-    var first by remember { mutableStateOf(true) }
-    LaunchedEffect(radar.data) {
-        state.accept(radar.data, snapToLive = first)
-        if (radar.data != null) first = false
-    }
+    LaunchedEffect(radar.data) { state.accept(radar.data) }
     LaunchedEffect(radar.error) { state.error = radar.error.takeIf { radar.data == null } }
-    LaunchedEffect(Unit) {
-        repo.loadRadar()
-        while (true) {
-            delay(WeatherRepository.RadarRefetchMs)
-            repo.loadRadar(force = true)
+    // Only while the app is on screen: a radar left open must not keep downloading behind it.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            repo.loadRadar()
+            while (true) {
+                delay(WeatherRepository.RadarRefetchMs)
+                repo.loadRadar(force = true)
+            }
         }
     }
     // Playback: 900 ms a frame, a longer hold on the live one.

@@ -56,4 +56,10 @@ class NearbyLinesTest {
         assertFalse(isBatchLoading(QueryState<Int>(isFetched = true, isError = true), hasStops = true))
         assertFalse(isBatchLoading(QueryState(data = 1, isFetched = true), hasStops = true))
     }
+
+    @Test fun staleTimesAreNeverCalledLive() {
+        val live = listOf(item("s1", 10.0, "r1", "TRAM").copy(isPredicted = true))
+        assertEquals(FeedLiveness.Live, feedLiveness(arrivalsEnabled = true, loading = false, stale = false, feed = live))
+        assertEquals(FeedLiveness.Stale, feedLiveness(arrivalsEnabled = true, loading = false, stale = true, feed = live))
+    }
 }

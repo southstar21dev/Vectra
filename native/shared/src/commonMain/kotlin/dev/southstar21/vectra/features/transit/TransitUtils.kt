@@ -288,15 +288,6 @@ internal fun isReplacementAlert(alert: TransitAlert): Boolean {
 
 private fun Arrival.directionKey(): String = tripHeadsign?.takeIf { it.isNotEmpty() } ?: headSign.ifEmpty { "Unknown" }
 
-internal data class ArrivalGroup(val name: String, val list: List<Arrival>)
-
-/** Group arrivals by terminus (headsign), preserving time order within each group. */
-internal fun groupArrivalsByHeadsign(arrivals: List<Arrival>): List<ArrivalGroup> {
-    val map = LinkedHashMap<String, MutableList<Arrival>>()
-    for (a in arrivals) map.getOrPut(a.directionKey()) { mutableListOf() }.add(a)
-    return map.map { (name, list) -> ArrivalGroup(name, list) }
-}
-
 /** The [count] departures following [current] in the same direction, in time order. */
 internal fun followingArrivals(arrivals: List<Arrival>, current: Arrival?, count: Int = 2): List<Arrival> {
     if (current == null) return emptyList()

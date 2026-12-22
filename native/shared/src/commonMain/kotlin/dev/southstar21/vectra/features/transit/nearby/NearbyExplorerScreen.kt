@@ -254,7 +254,7 @@ private fun ExplorerMap(
 private fun BoxScope.ExplorerChrome(explorer: NearbyExplorerState, safeTop: Dp, onBack: () -> Unit, onRecenter: (LatLon) -> Unit) {
     val c = Vectra.colors
     ExplorerTopBar(
-        feedLiveness(explorer.arrivalsEnabled || explorer.viewport == null, explorer.isArrivalsLoading || explorer.viewport == null, explorer.feed),
+        feedLiveness(explorer.arrivalsEnabled || explorer.viewport == null, explorer.isArrivalsLoading || explorer.viewport == null, explorer.arrivalsStale, explorer.feed),
         onBack,
         Modifier.align(Alignment.TopCenter).padding(top = safeTop + 8.dp, start = 12.dp, end = 12.dp),
     )

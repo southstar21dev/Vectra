@@ -1,5 +1,9 @@
 package dev.southstar21.vectra.features.transit
 
+import dev.southstar21.vectra.features.transit.data.expireOldFix
+import dev.southstar21.vectra.features.transit.data.StoredLocationMaxAgeMs
+import dev.southstar21.vectra.features.transit.data.WatchLocationStatus
+import dev.southstar21.vectra.features.transit.data.InitialWatchLocationState
 import dev.southstar21.vectra.core.maps.LatLon
 import dev.southstar21.vectra.features.transit.data.shouldPersistFix
 import dev.southstar21.vectra.features.transit.nearby.anchorCell
@@ -27,5 +31,11 @@ class LocationThrottleTest {
         val base = anchorCell(47.49800)
         assertEquals(base, anchorCell(47.49801))
         assertNotEquals(base, anchorCell(47.49900))
+    }
+
+    @Test fun aPositionNothingConfirmedForHalfAnHourIsNotLive() {
+        val fix = InitialWatchLocationState.copy(status = WatchLocationStatus.Tracking, lastUpdatedMs = 1_000)
+        assertEquals(WatchLocationStatus.Tracking, expireOldFix(fix, 1_000 + StoredLocationMaxAgeMs).status)
+        assertEquals(WatchLocationStatus.Locating, expireOldFix(fix, 1_001 + StoredLocationMaxAgeMs).status)
     }
 }

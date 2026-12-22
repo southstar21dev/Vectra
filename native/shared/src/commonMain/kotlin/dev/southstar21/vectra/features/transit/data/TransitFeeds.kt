@@ -17,12 +17,6 @@ internal class TransitFeeds(scope: CoroutineScope, source: FutarSource, val onli
             source.arrivals(it)
         }
 
-    /** Arrivals with a stop-times limit (multi-stop boards, see `rememberMultiStopArrivals`): key = stopId to limit. */
-    val deepArrivals: LiveQuery<Pair<String, Int>, FutarArrivalsResponse> =
-        LiveQuery(scope, refetchIntervalMs = 20_000, staleTimeMs = 10_000, online = online, maxIdleEntries = MaxIdleStops, shouldRetry = ::isRetryableFeedError) { (id, limit) ->
-            source.arrivalsWithLimit(id, limit)
-        }
-
     /**
      * Batched arrivals keyed by the sorted, comma-joined
      * stop ids. The batch also seeds each stop's own entry.
@@ -37,23 +31,23 @@ internal class TransitFeeds(scope: CoroutineScope, source: FutarSource, val onli
 
     /** Live vehicles on a route (combined groups merged): 10s poll. */
     val vehicles: LiveQuery<String, FutarVehiclesForRouteResponse> =
-        LiveQuery(scope, refetchIntervalMs = 10_000, staleTimeMs = 5_000, online = online, maxIdleEntries = MaxIdleLargeResponses) { source.vehicles(it) }
+        LiveQuery(scope, refetchIntervalMs = 10_000, staleTimeMs = 5_000, online = online, maxIdleEntries = MaxIdleLargeResponses, shouldRetry = ::isRetryableFeedError) { source.vehicles(it) }
 
     /** Live vehicles for one member route. */
     val memberVehicles: LiveQuery<String, FutarVehiclesForRouteResponse> =
-        LiveQuery(scope, refetchIntervalMs = 10_000, staleTimeMs = 5_000, online = online, maxIdleEntries = MaxIdleLargeResponses) { source.memberVehicles(it) }
+        LiveQuery(scope, refetchIntervalMs = 10_000, staleTimeMs = 5_000, online = online, maxIdleEntries = MaxIdleLargeResponses, shouldRetry = ::isRetryableFeedError) { source.memberVehicles(it) }
 
     val tripDetails: LiveQuery<TripDetailsKey, FutarTripDetailsResponse> =
-        LiveQuery(scope, refetchIntervalMs = 60_000, staleTimeMs = 60_000, online = online, maxIdleEntries = MaxIdleLargeResponses) {
+        LiveQuery(scope, refetchIntervalMs = 60_000, staleTimeMs = 60_000, online = online, maxIdleEntries = MaxIdleLargeResponses, shouldRetry = ::isRetryableFeedError) {
             source.tripDetails(it.tripId, it.serviceDate)
         }
 
     /** Route-level stops + geometry, combined lines merged. */
     val routeDetails: LiveQuery<String, FutarRouteDetailsResponse> =
-        LiveQuery(scope, refetchIntervalMs = 60_000, staleTimeMs = 60_000, online = online, maxIdleEntries = MaxIdleLargeResponses) { source.routeDetails(it) }
+        LiveQuery(scope, refetchIntervalMs = 60_000, staleTimeMs = 60_000, online = online, maxIdleEntries = MaxIdleLargeResponses, shouldRetry = ::isRetryableFeedError) { source.routeDetails(it) }
 
     /** The queries that pull to refresh and an app resume cover. The trip and route detail queries are left out on purpose. */
-    private val refreshed: List<LiveQuery<*, *>> = listOf(arrivals, deepArrivals, batchArrivals, vehicles, memberVehicles)
+    private val refreshed: List<LiveQuery<*, *>> = listOf(arrivals, batchArrivals, vehicles, memberVehicles)
 
     /** Refetches everything on screen and returns when it has landed. */
     suspend fun refetchObserved() = coroutineScope {

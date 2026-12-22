@@ -48,10 +48,12 @@ import dev.southstar21.vectra.features.transit.trackers.LineRowText
 internal val IslandHeight = 44.dp
 
 /** What the middle pill says about the times on the map. */
-internal enum class FeedLiveness { Live, Timetable, Loading, ZoomIn }
+internal enum class FeedLiveness { Live, Timetable, Stale, Loading, ZoomIn }
 
-internal fun feedLiveness(arrivalsEnabled: Boolean, loading: Boolean, feed: List<RadarDepartureItem>): FeedLiveness = when {
+/** [stale]: offline, or no poll has landed for a while, so nothing on the map is live any more. */
+internal fun feedLiveness(arrivalsEnabled: Boolean, loading: Boolean, stale: Boolean, feed: List<RadarDepartureItem>): FeedLiveness = when {
     !arrivalsEnabled -> FeedLiveness.ZoomIn
+    stale -> FeedLiveness.Stale
     feed.any { it.isPredicted } -> FeedLiveness.Live
     feed.isEmpty() && loading -> FeedLiveness.Loading
     else -> FeedLiveness.Timetable
@@ -80,6 +82,7 @@ private fun LivenessPill(liveness: FeedLiveness) {
     val (label, ink) = when (liveness) {
         FeedLiveness.Live -> "Live" to c.tints.emerald.text
         FeedLiveness.Timetable -> "Timetable" to c.textSecondary
+        FeedLiveness.Stale -> "Not live" to c.tints.amber.text
         FeedLiveness.Loading -> "Updating" to c.textSecondary
         FeedLiveness.ZoomIn -> "Zoom in for times" to c.textSecondary
     }

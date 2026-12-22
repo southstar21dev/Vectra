@@ -43,17 +43,19 @@ import dev.southstar21.vectra.features.transit.strip.toStripDirection
 /**
  * The tracker sheet's departures: the clock time of each coming departure, both directions side by
  * side (the strip's order: the way the line draws right-heading on the right). Nothing when no
- * direction has a departure.
+ * direction has a departure. Without [live], [now] is the time the data is from and nothing reads as live.
  */
 @Composable
-internal fun DeparturesSection(directions: List<DirectionView>, now: Long, modifier: Modifier = Modifier) {
-    val drawn = remember(directions) { drawnDirections(directions.map { it.toStripDirection() }).filter { it.arrival != null } }
+internal fun DeparturesSection(directions: List<DirectionView>, now: Long, live: Boolean, modifier: Modifier = Modifier) {
+    val drawn = remember(directions, live) {
+        drawnDirections(directions.map { it.toStripDirection() }).filter { it.arrival != null }.map { if (live) it else it.timetabled() }
+    }
     if (drawn.isEmpty()) return
     val c = Vectra.colors
     Column(modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             VText("Next departures", Modifier.weight(1f), vtext(20.sp to 24.sp, Weight.Bold), c.textPrimary, maxLines = 1)
-            VText("${formatBudapestHm(now)} now", style = vtext(13.sp to 16.sp, Weight.Medium, mono = true).tnum(), color = c.textMuted)
+            VText(if (live) "${formatBudapestHm(now)} now" else "as of ${formatBudapestHm(now)}", style = vtext(13.sp to 16.sp, Weight.Medium, mono = true).tnum(), color = c.textMuted)
         }
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(top = 10.dp)) {
             // The strip draws the first direction on the right and the second on the left.
@@ -69,6 +71,10 @@ internal fun DeparturesSection(directions: List<DirectionView>, now: Long, modif
         }
     }
 }
+
+/** The same departures with no time shown as a live prediction. */
+private fun StripDirection.timetabled() =
+    copy(arrival = arrival?.copy(isPredicted = false), later = later.map { it.copy(isPredicted = false) })
 
 @Composable
 private fun DepartureColumn(d: StripDirection, now: Long, right: Boolean, reserveNote: Boolean, modifier: Modifier = Modifier) {

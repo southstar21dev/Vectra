@@ -16,9 +16,6 @@ internal class DemoFutarSource(private val real: FutarSource, private val now: (
     override suspend fun arrivals(stopId: String): FutarArrivalsResponse =
         if (DemoFeed.handles(stopId)) DemoFeed.arrivals(stopId, now()) else real.arrivals(stopId)
 
-    override suspend fun arrivalsWithLimit(stopId: String, limit: Int): FutarArrivalsResponse =
-        if (DemoFeed.handles(stopId)) DemoFeed.arrivals(stopId, now()) else real.arrivalsWithLimit(stopId, limit)
-
     override suspend fun stopArrivals(stopId: String, minutesAfter: Int): FutarArrivalsResponse =
         if (DemoFeed.handles(stopId)) DemoFeed.arrivals(stopId, now()) else real.stopArrivals(stopId, minutesAfter)
 

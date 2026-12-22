@@ -61,7 +61,6 @@ import dev.southstar21.vectra.features.transit.data.StopArrivalsEntry
 import dev.southstar21.vectra.features.transit.data.TransitFeeds
 import dev.southstar21.vectra.features.transit.data.toEntry
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import dev.southstar21.vectra.core.designsystem.theme.Palette
 import dev.southstar21.vectra.core.designsystem.theme.Radius
@@ -111,16 +110,9 @@ internal fun <K, T> LiveQuery<K, T>.collect(key: K?): QueryState<T> {
 
 /** Arrivals for several stops: one shared entry per stop; the network side batches. */
 @Composable
-internal fun rememberMultiStopArrivals(feeds: TransitFeeds, stopIds: List<String?>, limit: Int? = null, enabled: Boolean = true): Map<String, StopArrivalsEntry> {
+internal fun rememberMultiStopArrivals(feeds: TransitFeeds, stopIds: List<String?>): Map<String, StopArrivalsEntry> {
     val ids = remember(stopIds) { stopIds.filterNotNull().filter { it.isNotEmpty() }.distinct() }
-    val flow: Flow<Map<String, QueryState<FutarArrivalsResponse>>> = remember(feeds, ids, limit, enabled) {
-        if (!enabled) flowOf(emptyMap())
-        else if (limit != null) {
-            combine(ids.map { id -> feeds.deepArrivals.observe(id to limit) }.ifEmpty { listOf(flowOf(QueryState())) }) { arr ->
-                if (ids.isEmpty()) emptyMap() else ids.zip(arr.toList()).toMap()
-            }
-        } else feeds.arrivals.observeMany(ids)
-    }
+    val flow: Flow<Map<String, QueryState<FutarArrivalsResponse>>> = remember(feeds, ids) { feeds.arrivals.observeMany(ids) }
     val states = flow.collectAsStateWithLifecycle(initialValue = emptyMap()).value
     return remember(ids, states) { ids.associateWith { (states[it] ?: QueryState()).toEntry() } }
 }
