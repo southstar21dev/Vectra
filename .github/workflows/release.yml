@@ -134,7 +134,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: 26  # semantic-release 26 needs 26.13 or later
 
       - uses: ./.github/actions/install-semantic-release
 
@@ -200,7 +200,16 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          # The Firebase client config for new sign-in pushes. Not secret (every APK carries it), so
+          # repository variables. Without them the build has push off.
+          FCM_PROJECT_ID: ${{ vars.FCM_PROJECT_ID }}
+          FCM_API_KEY: ${{ vars.FCM_API_KEY }}
+          FCM_SENDER_ID: ${{ vars.FCM_SENDER_ID }}
+          FCM_APP_ID: ${{ vars.FCM_APP_ID }}
         run: |
+          for NAME in FCM_PROJECT_ID FCM_API_KEY FCM_SENDER_ID FCM_APP_ID; do
+            [ -n "${!NAME}" ] || echo "::warning::The repository variable $NAME is not set: Android push is off in this build."
+          done
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
           trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
           SIGNING=(
@@ -209,10 +218,16 @@ jobs:
             -Pvectra.keyAlias="$KEY_ALIAS"
             -Pvectra.keyPassword="$KEY_PASSWORD"
           )
+          PUSH=(
+            -Pvectra.fcm.projectId="$FCM_PROJECT_ID"
+            -Pvectra.fcm.apiKey="$FCM_API_KEY"
+            -Pvectra.fcm.senderId="$FCM_SENDER_ID"
+            -Pvectra.fcm.appId.release="$FCM_APP_ID"
+          )
           # Two invocations: androidApp turns the ABI splits off whenever a bundle task is
           # requested, so a combined run would build one plain APK instead of universal + arm64.
-          ./gradlew :androidApp:assembleRelease "${SIGNING[@]}"
-          ./gradlew :androidApp:bundleRelease "${SIGNING[@]}"
+          ./gradlew :androidApp:assembleRelease "${SIGNING[@]}" "${PUSH[@]}"
+          ./gradlew :androidApp:bundleRelease "${SIGNING[@]}" "${PUSH[@]}"
 
       - name: Collect
         run: |
@@ -322,7 +337,7 @@ jobs:
           # Splitting is intended: one argument per existing keychain path (none contain spaces).
           # shellcheck disable=SC2046
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
-          security find-identity -v -p codesigning "$KEYCHAIN" | grep -q '"Apple Development' \
+          grep -q '"Apple Development' <<< "$(security find-identity -v -p codesigning "$KEYCHAIN")" \
             || { echo "::error::IOS_DEV_P12 holds no Apple Development identity."; exit 1; }
 
       - name: Write the App Store Connect key
@@ -379,7 +394,7 @@ jobs:
           done
           codesign --force --sign - --entitlements "$RUNNER_TEMP/sideload.entitlements" "$APP/PlugIns/VectraWidgets.appex"
           codesign --force --sign - --entitlements "$RUNNER_TEMP/sideload.entitlements" "$APP"
-          codesign -d --entitlements - "$APP/PlugIns/VectraWidgets.appex" | grep -q application-groups
+          grep -q application-groups <<< "$(codesign -d --entitlements - "$APP/PlugIns/VectraWidgets.appex")"
           (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/release-assets/Vectra-$VERSION.ipa" Payload)
 
       # Same as the android job; macOS base64 writes a single line by default.
@@ -478,7 +493,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: 26  # semantic-release 26 needs 26.13 or later
 
       # Only the two build jobs' artifacts: a pattern, so an artifact another job of the run uploaded
       # (a reusable CI job, say) is never merged into the release.
@@ -596,7 +611,7 @@ jobs:
           # Splitting is intended: one argument per existing keychain path (none contain spaces).
           # shellcheck disable=SC2046
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
-          security find-identity -v -p codesigning "$KEYCHAIN" | grep -q '"Apple Development' \
+          grep -q '"Apple Development' <<< "$(security find-identity -v -p codesigning "$KEYCHAIN")" \
             || { echo "::error::IOS_DEV_P12 holds no Apple Development identity."; exit 1; }
 
       - name: Write the App Store Connect key

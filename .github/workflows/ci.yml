@@ -211,7 +211,7 @@ jobs:
       - name: Test the iOS widget rules
         if: runner.os == 'macOS'
         run: |
-          udid=$(xcrun simctl list devices available | grep -m1 'iPhone' | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
+          udid=$(grep -m1 'iPhone' <<< "$(xcrun simctl list devices available)" | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
           xcodebuild test \
             -project native/iosApp/iosApp.xcodeproj \
             -scheme VectraWidgetsTests \

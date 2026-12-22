@@ -29,6 +29,18 @@ async function deploymentTarget() {
 }
 const minOSVersion = await deploymentTarget();
 
+// AltStore refuses to install a build that asks for a permission the source doesn't declare, so the
+// list is read from the Info.plist that ships instead of being kept here as well.
+async function privacyPermissions() {
+  const file = join(dirname(fileURLToPath(import.meta.url)), '../../native/iosApp/iosApp/Info.plist');
+  const plist = await readFile(file, 'utf8');
+  const found = [...plist.matchAll(/<key>(NS\w+UsageDescription)<\/key>\s*<string>([^<]*)<\/string>/g)];
+  if (found.length === 0) throw new Error(`No usage descriptions found in ${file}`);
+  const unescape = (text) => text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&apos;', "'").replaceAll('&quot;', '"').replaceAll('&amp;', '&');
+  return Object.fromEntries(found.map(([, key, text]) => [key, unescape(text)]));
+}
+const privacy = await privacyPermissions();
+
 async function releases() {
   const all = [];
   for (let page = 1; ; page++) {
@@ -106,10 +118,7 @@ function source({ beta, versions }) {
         appPermissions: {
           // The widgets share the app's data through an App Group (release.yml signs it in).
           entitlements: ['com.apple.security.application-groups'],
-          privacy: {
-            NSLocationWhenInUseUsageDescription:
-              'Vectra uses your location to find nearby stops and departures and to show local weather.',
-          },
+          privacy,
         },
       },
     ],
