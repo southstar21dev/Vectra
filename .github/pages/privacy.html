@@ -60,7 +60,7 @@
       <img src="https://raw.githubusercontent.com/southstar21dev/Vectra/master/native/iosApp/iosApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png" alt="" />
       <div>
         <h1>Vectra Privacy Policy</h1>
-        <p class="updated">Last updated 8 November 2026</p>
+        <p class="updated">Last updated 22 December 2026</p>
       </div>
     </header>
 
@@ -81,12 +81,25 @@
     <ul>
       <li><strong>Account:</strong> your email address, the nickname you choose, and your password
         (stored only as a secure hash). If you add a passkey, its public key and a name for it.</li>
-      <li><strong>Timetable:</strong> your Neptun calendar link, the classes and exams from it, classes
-        you add yourself, and your shifts and tasks. Course names, rooms and instructors are encrypted
-        before they're stored.</li>
-      <li><strong>Course tracker:</strong> attendance, grades, points and each course's rules.</li>
+      <li><strong>Timetable:</strong> classes you add yourself, and your shifts and tasks. Course names,
+        rooms and instructors are encrypted before they're stored.</li>
+      <li><strong>Neptun and Moodle links:</strong> your Neptun calendar link and your Moodle sign-in key,
+        end-to-end encrypted. Only your linked devices can open them; we can't.</li>
+      <li><strong>Your devices:</strong> for each device you're signed in on, its name, whether it's an
+        Android, iOS or Mac device, when it was last used and, if notifications can reach it, its push
+        address. They fill the Linked devices list and tell you about new sign-ins.</li>
+      <li><strong>Course tracker:</strong> for each course, including those from Neptun, its name, code, room,
+        instructor and class dates, with your attendance, points and the course's rules. Encrypted
+        before it's stored.</li>
       <li><strong>Transit and settings:</strong> the lines and stops you track, and your app preferences.</li>
     </ul>
+    <p>The app downloads your Neptun classes and your Moodle courses, deadlines, grades, announcements and
+    files straight from your university and keeps them on your device. The only part that reaches the Vectra
+    server is what the course tracker needs, listed above.</p>
+    <p><strong>Older versions and the web app:</strong> app versions up to 1.21 and Vectra on the web can't
+    use end-to-end encrypted links. They store the Neptun link and the classes from it on the Vectra server
+    (encrypted there, but readable by the server) and download the calendar through Google Apps Script.
+    Opening a newer app version removes both.</p>
     <p>We use this data only to run the app: to show your schedule, keep it in sync and work out
     breaks, clashes and how many classes you can still skip.</p>
 
@@ -103,7 +116,10 @@
       <table>
         <thead><tr><th>Service</th><th>What for</th><th>What it receives</th></tr></thead>
         <tbody>
-          <tr><td>Google Apps Script</td><td>Downloading your Neptun calendar (the university's servers block many networks, Google's are allowed)</td><td>Your Neptun calendar link</td></tr>
+          <tr><td>Your university's Neptun</td><td>Your classes and exams</td><td>Your Neptun calendar link</td></tr>
+          <tr><td>Your university's Moodle, if you link it</td><td>Courses, deadlines, grades, announcements and files</td><td>Your Moodle sign-in and key</td></tr>
+          <tr><td>Google Firebase Cloud Messaging (Android) or Apple Push Notification service (iOS and Mac)</td><td>Telling you about a new sign-in on your account</td><td>Your device's push address, the notification's text and the new device's id</td></tr>
+          <tr><td>Google Apps Script (web and older app versions only)</td><td>Downloading your Neptun calendar</td><td>Your Neptun calendar link</td></tr>
           <tr><td>BKK Futár, through the Vectra server</td><td>Departures, vehicles, routes and service alerts</td><td>Stops, lines and, for nearby stops, your location</td></tr>
           <tr><td>Open-Meteo</td><td>Weather and forecast</td><td>Your approximate location</td></tr>
           <tr><td>BigDataCloud</td><td>The name of the place you're in, for the weather card</td><td>Your approximate location</td></tr>
@@ -125,7 +141,8 @@
     Delete account</strong> in the app. Your account and everything in it is removed straight away
     and can't be recovered. If you can't sign in any more, email
     <a href="mailto:support@southstar21.dev">support@southstar21.dev</a> from your account's address and
-    we'll delete it for you. Signing out removes the copy on your phone.</p>
+    we'll delete it for you. Signing out removes the copy on your phone
+    and takes the phone off your Linked devices.</p>
 
     <h2>Your rights</h2>
     <p>If you're in the EU (Vectra is made in Hungary), the GDPR lets you see a copy of your data, have

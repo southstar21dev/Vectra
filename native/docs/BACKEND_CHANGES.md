@@ -1,8 +1,7 @@
 # Changes outside `native/` that the native apps need
 
-Open items only. Everything else works against the current backend. Native **push** (section 2) is
-still not implemented server-side; passkeys (section 1) need the three pieces below to be live on the
-host; the transit catalog (section 3) already moved into the backend.
+Passkeys (section 1) need the three pieces below to be live on the host. Push (section 2) is built and
+needs its credentials. The transit catalog (section 3) already moved into the backend.
 CI for the native build already exists (`.github/workflows/ci.yml`), so it is no longer listed here.
 
 ## 1. Passkeys (Credential Manager, AuthenticationServices)
@@ -52,46 +51,18 @@ iOS entry. The app side is done: `iosApp/iosApp/iosApp.entitlements` claims
 `webcredentials:vectra.southstar21.dev`. Device builds need `DEVELOPMENT_TEAM` set in
 `iosApp/project.yml`.
 
-## 2. Native push (FCM)
+## 2. Push for new sign-ins (FCM, APNs)
 
-The backend no longer has any push code: the Web Push package, its route and the browser-endpoint
-validation hook were removed, and migration `…06` removed the old `transport='fcm'` rows. The
-`push_subscriptions` collection stays (10 rows per user, set in `schema.RowQuotas`) so the app can
-register rows as:
+Built on both sides; `backend/README.md` ("New sign-in pushes") describes the trigger, payload and token
+route. Each half stays off until it has its credentials:
 
-```json
-{ "user": "<id>", "transport": "fcm", "device_name": "Mobile", "subscription": { "token": "<FCM registration token>" } }
-```
-
-**a. Validation**: add a hook on `push_subscriptions` that checks the token:
-
-```go
-if e.Record.GetString("transport") == "fcm" {
-    var sub struct{ Token string `json:"token"` }
-    if err := json.Unmarshal(subscriptionOf(e.Record), &sub); err != nil || len(sub.Token) < 32 {
-        return e.BadRequestError("Invalid push subscription", nil)
-    }
-    return e.Next()
-}
-```
-
-Dedupe rows by token.
-
-**b. Delivery**: add a `/push/send` route and an FCM sender (design it fresh with a transport
-interface; nothing exists to extend).
-
-The FCM sender uses `firebase.google.com/go/v4/messaging` with a service account from a new env
-var (e.g. `FIREBASE_SERVICE_ACCOUNT_JSON`), sending
-`messaging.Message{Token, Notification{Title, Body}, Data{"url", "tag"}, Android{Notification{Tag, ChannelID: "vectra"}}}`,
-and deletes the row on `messaging.IsUnregistered(err)` (the equivalent of 404/410 pruning).
-Add tests with it.
-
-**c. App side** — create a Firebase project for `dev.southstar21.vectra`, drop
-`google-services.json` into `native/androidApp/`, add the `com.google.gms.google-services`
-plugin + `firebase-messaging` (BoM 35.x), and replace `NoPush` in `VectraApplication` with a
-`PushRegistrar` returning `FirebaseMessaging.getInstance().token.await()` plus a
-`FirebaseMessagingService` that posts through `AndroidNotifier`. The settings toggle and the
-"Test" button switch to server push automatically once `isConfigured` is true.
+- **Server:** `VECTRA_FCM_SERVICE_ACCOUNT` (Android), and `VECTRA_APNS_KEY` with its key and team ids (iOS).
+  The boot log says which transports are on.
+- **Android builds:** the Firebase client config as Gradle properties: `vectra.fcm.projectId`,
+  `vectra.fcm.apiKey`, `vectra.fcm.senderId`, `vectra.fcm.appId.debug` and `vectra.fcm.appId.release`.
+  There is no `google-services.json`. The release workflow reads them from the repository variables
+  `FCM_PROJECT_ID`, `FCM_API_KEY`, `FCM_SENDER_ID` and `FCM_APP_ID`.
+- **iOS builds:** the push entitlement; sideloaded builds have none and never get a token.
 
 ## 3. Transit catalog (moved into the backend)
 

@@ -90,8 +90,9 @@ Material components; build on the primitives below.
   `data`/`payload` blob per row, with the plain columns beside it (`CourseTrackerCloud` for the course tracker,
   `ScheduleItemsSync` for personal items): the blob is encrypted and decrypted as one value, so there is
   no per-column list to declare.
-- **Neptun ICS** must be fetched through the Google Apps Script proxy (`features/schedule/IcsParser.kt`):
-  the university blocks datacenter IPs. Never fetch Neptun directly or via the backend.
+- **Neptun and Moodle** are fetched by the device itself, over its own connection (`NeptunSyncService`,
+  `MoodleFetch.kt`): universities block datacenter addresses. Never route either through the backend or a proxy.
+  Their links are end-to-end encrypted (`core/vault`), and what is fetched stays on the device.
 - **Colours**: themed colours come from `Vectra.colors`, fixed hues from `Palette`, map data colours from `MapColors`.
   Don't redeclare a hue or a corner shape locally; repeated `.dp` spacing stays literal.
 - **Icons**: `RemixIcons.<Name>`. To add one, append its `Ri…` name to `tools/icons.txt` and run the generator.

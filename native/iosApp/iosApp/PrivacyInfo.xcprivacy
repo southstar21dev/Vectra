@@ -55,7 +55,20 @@
 			</array>
 		</dict>
 		<dict>
-			<!-- Timetable, Neptun calendar link, course tracker, shifts and tasks, tracked lines. -->
+			<!-- The device list's row and its push address (APNs token), for new sign-in alerts. -->
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeDeviceID</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<!-- Own classes, sealed Neptun and Moodle links, course tracker, shifts and tasks, tracked lines. -->
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeOtherUserContent</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>

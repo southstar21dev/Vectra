@@ -226,9 +226,11 @@ updated AltStore/SideStore sources, plus an ad-hoc-signed IPA unless the release
 >   (the company behind Neptun), any university, or
 >   BKK (Budapesti Közlekedési Központ). Neptun, BKK Futár and other product names and logos belong to
 >   their owners and appear here only to say what Vectra works with.
-> - **Your data.** Your Neptun calendar is downloaded through a Google Apps Script relay, and your
->   timetable is kept on Vectra's own server with course names, rooms and instructors encrypted. Your
->   data is never sold or shared for marketing, and the app has no ads or analytics. See the
+> - **Your data.** The app downloads your Neptun calendar and Moodle data itself and keeps them on your
+>   device; the links to them are end-to-end encrypted. Classes you add and the course tracker are kept,
+>   encrypted, on Vectra's own server. Your data is never sold or shared for
+>   marketing, and the app has no ads or analytics. App versions before this change and the web app
+>   download the calendar through a Google Apps Script relay. See the
 >   [privacy policy](https://southstar21dev.github.io/Vectra/privacy.html).
 > - **Not the official source.** What Vectra shows is for convenience only. Timetables, exams,
 >   departures and weather can be late, incomplete or wrong. Neptun and your university are the
