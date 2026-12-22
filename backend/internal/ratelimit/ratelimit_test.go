@@ -17,16 +17,19 @@ func TestLimiterResets(t *testing.T) {
 	require.True(t, l.Allow("other-ip", now), "limits are per key")
 }
 
-func TestExhaustedDoesNotConsume(t *testing.T) {
-	l := New(2, time.Minute)
+func TestRefundGivesTheSlotBackInItsOwnWindowOnly(t *testing.T) {
 	now := time.Now()
-	require.False(t, l.Exhausted("k", now))
-	require.False(t, l.Exhausted("k", now))
+	l := New(1, time.Minute)
 	require.True(t, l.Allow("k", now))
-	require.False(t, l.Exhausted("k", now))
+	require.False(t, l.Allow("k", now))
+	l.Refund("k", now)
 	require.True(t, l.Allow("k", now))
-	require.True(t, l.Exhausted("k", now))
-	require.False(t, l.Exhausted("k", now.Add(time.Minute)), "window expired")
+
+	later := now.Add(2 * time.Minute)
+	require.True(t, l.Allow("k", later))
+	l.Refund("k", now)
+	require.False(t, l.Allow("k", later), "an old slot must not free one in the new window")
+	l.Refund("unknown", now)
 }
 
 func TestAllowNIsAllOrNothing(t *testing.T) {

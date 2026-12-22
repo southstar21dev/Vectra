@@ -1,8 +1,11 @@
 package reauth
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -137,4 +140,28 @@ func TestCheckDeletedUserIs401(t *testing.T) {
 	require.NoError(t, app.Delete(u))
 
 	require.Equal(t, http.StatusUnauthorized, statusOf(t, checkAs(g, app, u, "192.0.2.1:1", "password123")))
+}
+
+// Guesses sent at once must not all be checked before the first is counted.
+func TestCheckParallelGuessesStayWithinTheBudget(t *testing.T) {
+	app, err := tests.NewTestApp()
+	require.NoError(t, err)
+	defer app.Cleanup()
+	user := newUser(t, app, "parallel@example.com")
+	g := newGuard(5, 100)
+
+	var checked atomic.Int32
+	var wg sync.WaitGroup
+	for range 30 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var apiErr *router.ApiError
+			if errors.As(checkAs(g, app, user, "203.0.113.9:1234", "wrong"), &apiErr) && apiErr.Status == 400 {
+				checked.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	require.EqualValues(t, 5, checked.Load())
 }

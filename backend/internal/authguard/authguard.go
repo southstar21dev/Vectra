@@ -47,21 +47,22 @@ func Register(app core.App, l Limiters) {
 
 // registerLoginFailureLimit refuses auth-with-password (users and the
 // superuser dashboard login alike) once the identity or the client address has
-// used up its failure budget. Only failures count, so a legitimate login is
-// never spent against the budget; a blocked request skips the bcrypt check
-// entirely.
+// used up its failure budget. The slot is taken before the bcrypt check and given
+// back when the login succeeds: only failures count, and guesses sent in
+// parallel cannot all slip through before the first one is recorded. A blocked
+// request skips the bcrypt check entirely.
 func registerLoginFailureLimit(app core.App, l Limiters) {
 	app.OnRecordAuthWithPasswordRequest().BindFunc(func(e *core.RecordAuthWithPasswordRequestEvent) error {
 		now := time.Now()
 		ip := ratelimit.ClientIP(e.RequestEvent)
 		identity := e.Collection.Name + ":" + strings.ToLower(strings.TrimSpace(e.Identity))
-		if l.IPFailures.Exhausted(ip, now) || l.IdentityFailures.Exhausted(identity, now) {
+		if !ratelimit.TakeBoth(l.IPFailures, ip, l.IdentityFailures, identity, now) {
 			return e.TooManyRequestsError("Too many failed attempts. Please wait a while and try again.", nil)
 		}
 		err := e.Next()
-		if err != nil {
-			l.IPFailures.Allow(ip, now)
-			l.IdentityFailures.Allow(identity, now)
+		if err == nil {
+			l.IPFailures.Refund(ip, now)
+			l.IdentityFailures.Refund(identity, now)
 		}
 		return err
 	})

@@ -37,31 +37,33 @@ func (g *Guard) Check(e *core.RequestEvent, currentPassword string) error {
 	}
 	now := time.Now()
 	ip := ratelimit.ClientIP(e)
-	if g.Blocked(e.Auth.Id, ip, now) {
+	if !g.take(e.Auth.Id, ip, now) {
 		return e.TooManyRequestsError("Too many attempts. Please wait a while and try again.", nil)
 	}
 	user, err := e.App.FindRecordById(e.Auth.Collection(), e.Auth.Id)
 	if err != nil {
+		g.refund(e.Auth.Id, ip, now)
 		return e.UnauthorizedError("Authentication required", err)
 	}
 	if currentPassword == "" || !user.ValidatePassword(currentPassword) {
-		g.Fail(e.Auth.Id, ip, now)
 		return e.BadRequestError("Current password is incorrect", nil)
 	}
+	g.refund(e.Auth.Id, ip, now)
 	return nil
 }
 
-// Blocked reports whether the caller's user or IP bucket is spent. Only
-// failed password checks count against the buckets (see Fail), so successful
-// checks, such as passkey enrolment retries, never lock a user out.
-func (g *Guard) Blocked(userID, ip string, now time.Time) bool {
-	return g.ip.Exhausted(ip, now) || g.user.Exhausted(userID, now)
+// take spends one attempt of the user and the IP, or returns false when either
+// bucket is empty. It runs before the password check, so parallel guesses are
+// counted as they come in; refund gives the attempt back when the password was
+// right, so successful checks, such as passkey enrolment retries, never lock a
+// user out.
+func (g *Guard) take(userID, ip string, now time.Time) bool {
+	return ratelimit.TakeBoth(g.ip, ip, g.user, userID, now)
 }
 
-// Fail records one failed password check against the user and IP buckets.
-func (g *Guard) Fail(userID, ip string, now time.Time) {
-	g.ip.Allow(ip, now)
-	g.user.Allow(userID, now)
+func (g *Guard) refund(userID, ip string, now time.Time) {
+	g.ip.Refund(ip, now)
+	g.user.Refund(userID, now)
 }
 
 // RegisterPasswordChangeGuard puts PocketBase's own password change (PATCH
@@ -76,13 +78,13 @@ func RegisterPasswordChangeGuard(app core.App, g *Guard) {
 		}
 		now := time.Now()
 		ip := ratelimit.ClientIP(e.RequestEvent)
-		if g.Blocked(e.Record.Id, ip, now) {
+		if !g.take(e.Record.Id, ip, now) {
 			return e.TooManyRequestsError("Too many attempts. Please wait a while and try again.", nil)
 		}
 		if err := e.Next(); err != nil {
-			g.Fail(e.Record.Id, ip, now)
 			return err
 		}
+		g.refund(e.Record.Id, ip, now)
 		return nil
 	})
 }

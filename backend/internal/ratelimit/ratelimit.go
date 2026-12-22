@@ -46,14 +46,32 @@ func (l *Limiter) Allow(key string, now time.Time) bool {
 	return l.AllowN(key, 1, now)
 }
 
-// Exhausted reports whether key has already used all its slots in the current
-// window, without consuming anything. Use it with Allow to count only some
-// outcomes (for example failures) against a budget.
-func (l *Limiter) Exhausted(key string, now time.Time) bool {
+// Refund gives back one slot that Allow consumed for key at taken. Take the slot
+// before the work and refund it when the outcome should not count, so that
+// parallel requests cannot all pass a check made before any of them is counted.
+// A slot from a window that has since ended is not refunded into the next one.
+func (l *Limiter) Refund(key string, taken time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	w, ok := l.clients[key]
-	return ok && now.Before(w.reset) && w.count >= l.max
+	if !ok || w.count == 0 || taken.Before(w.reset.Add(-l.window)) || !taken.Before(w.reset) {
+		return
+	}
+	w.count--
+	l.clients[key] = w
+}
+
+// TakeBoth consumes one slot of keyA in a and one of keyB in b, or neither when
+// either is spent.
+func TakeBoth(a *Limiter, keyA string, b *Limiter, keyB string, now time.Time) bool {
+	if !a.Allow(keyA, now) {
+		return false
+	}
+	if !b.Allow(keyB, now) {
+		a.Refund(keyA, now)
+		return false
+	}
+	return true
 }
 
 // AllowN reports whether key may perform n more actions at now. It is
